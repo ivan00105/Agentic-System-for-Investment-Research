@@ -214,8 +214,8 @@ def test_a_margin_above_100_percent_is_unknown_but_still_cited(tmp_path):
         "0001829311", ["BMNR"], [Filter(metric="operating_margin", op=">", value=0.25)])
     (line,) = verdict.lines
     assert (verdict.state, line.state) == ("unknown", "unknown")
-    assert line.text == ("operating margin > 25.0%: unknown (7,288% is above 100%: income beyond revenue (gains, "
-                         "other income) or revenue under a tag that isn't read)")
+    assert line.text == ("operating margin > 25.0%: unknown (7,288% is at or above 100%: income as large as revenue "
+                         "or larger (gains, other income, a mis-tagged value) or revenue under a tag that isn't read)")
     assert context.records[line.ids[0]]["formula"] == "ratio"
 
 

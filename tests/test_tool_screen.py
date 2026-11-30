@@ -106,11 +106,24 @@ def test_margin_outliers_are_aligned_or_flagged(tmp_path):
                        "0000014693": str(round(Decimal(1001000000) / 3928000000, 6))}
     rows = {r["cik"]: r for r in context.records[result.ids[0]]["rows"]}
     assert rows["0001829311"]["eligibility"] == "unknown"
-    assert rows["0001829311"]["checks"] == ["unknown: operating_margin 7,288% is above 100%: income beyond revenue "
-                                            "(gains, other income) or revenue under a tag that isn't read"]
+    assert rows["0001829311"]["checks"] == ["unknown: operating_margin 7,288% is at or above 100%: income as large as "
+                                            "revenue or larger (gains, other income, a mis-tagged value) or revenue "
+                                            "under a tag that isn't read"]
     assert rows["0001829311"]["values"]["operating_margin"] == str(round(Decimal(444211000) / 6095000, 6))  # kept
     assert rows["0001549084"]["checks"] == ["unknown: operating_margin inputs are for different fiscal years "
                                             "(ending 2025-12-31, 2026-05-31)"]
+
+
+def test_net_income_equal_to_revenue_is_flagged_not_ranked_first(tmp_path):
+    # Real CY2025 frames (Nov 2026): WORKSPORT, loss-making for years, has NetIncomeLoss tagged with its revenue.
+    files = frames_2025(NetIncomeLoss=[(1096275, "WORKSPORT", 16101738, "2025-12-31"), (*UDR, 300000000, "2025-12-31")],
+                        Revenues=[(1096275, "WORKSPORT", 16101738, "2025-12-31"), (*UDR, 1712317000, "2025-12-31")])
+    result, context = screen(tmp_path, files, universe=["1096275", "74208"], year=2025, rank_by="net_margin")
+    assert [c["cik"] for c in result.data["candidates"]] == ["0000074208"]
+    rows = {r["cik"]: r for r in context.records[result.ids[0]]["rows"]}
+    assert rows["0001096275"]["flags"] == ["net_margin 100% is at or above 100%: income as large as revenue or larger "
+                                           "(gains, other income, a mis-tagged value) or revenue under a tag that "
+                                           "isn't read"]
 
 
 def test_a_flagged_rank_value_is_counted_not_ranked(tmp_path):
@@ -119,8 +132,9 @@ def test_a_flagged_rank_value_is_counted_not_ranked(tmp_path):
     assert result.data["counts"]["unranked"] == 1
     assert any(w.startswith("1 eligible companies were not ranked because their operating_margin") for w in result.warnings)
     rows = {r["cik"]: r for r in context.records[result.ids[0]]["rows"]}
-    assert rows["0001829311"]["flags"] == ["operating_margin 7,288% is above 100%: income beyond revenue (gains, "
-                                           "other income) or revenue under a tag that isn't read"]
+    assert rows["0001829311"]["flags"] == ["operating_margin 7,288% is at or above 100%: income as large as revenue "
+                                           "or larger (gains, other income, a mis-tagged value) or revenue under a "
+                                           "tag that isn't read"]
 
 
 def test_a_historical_run_refuses_to_screen(tmp_path):
