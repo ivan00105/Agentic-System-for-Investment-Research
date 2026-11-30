@@ -1,10 +1,11 @@
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
+import pandas as pd
 import pytest
 
 from research_assistant.contracts import EventRecord, OutlookOutcome
-from research_assistant.data import events
+from research_assistant.data import events, prices_yfinance
 from research_assistant.tools import get_events as get_events_module
 from research_assistant.store import Store
 from research_assistant.tools.get_events import GetEventsInput, run as get_events
@@ -55,6 +56,24 @@ def test_events_fetch_at_cutoff_and_store_option_market_view(tmp_path, monkeypat
     assert record["event_date"] == "2026-11-05"
     assert record["announced_at"] == "2026-11-01T00:00:00+00:00"
     assert record["observed_at"] == "2026-11-01T00:00:00+00:00"
+
+
+@pytest.mark.parametrize("found_first", [True, False])
+def test_typical_results_move_spans_the_day_after_each_results_8k(tmp_path, monkeypatch, found_first):
+    # The fixture's Apple 8-Ks with item 2.02 were filed 2026-04-30 and 2026-07-30, after the close as usual.
+    days = pd.to_datetime(["2026-04-29", "2026-04-30", "2026-05-01", "2026-07-29", "2026-07-30", "2026-07-31"])
+    closes = [100.0, 100.0, 110.0, 200.0, 200.0, 190.0]
+    frame = pd.DataFrame({"Close": closes, "Adj Close": closes, "Volume": [1.0] * 6, "Dividends": [0.0] * 6,
+                          "Stock Splits": [0.0] * 6}, index=days)
+    monkeypatch.setattr(prices_yfinance, "_history", lambda ticker, start, end: (frame, pd.Series(dtype=float)))
+    context = make_context(tmp_path)
+    if found_first:  # as find_company froze it: a list of tickers, not one
+        context.remember({"id": "company-0000320193", "kind": "company", "cik": "0000320193", "tickers": ["AAPL"]})
+    warnings = []
+    get_events_module._add_typical_results_move("AAPL", [], context, warnings)
+    record = next(r for r in context.records.values() if r.get("formula") == "typical_results_day_move")
+    assert record["value"] == 0.075 and record["inputs"]["earnings_dates"] == ["2026-04-30", "2026-07-30"]
+    assert not warnings
 
 
 def test_live_option_range_is_at_the_money_straddle(tmp_path, monkeypatch):
