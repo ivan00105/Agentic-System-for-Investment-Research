@@ -240,8 +240,10 @@ def _finish(call, finish, messages, trace, step):
         output = finish.model.model_validate_json(call.function.arguments or "{}")
     except ValidationError as exc:
         problems = [f"{'.'.join(str(p) for p in e['loc']) or 'arguments'}: {e['msg']}" for e in exc.errors()]
+        # A retry once sent only the fixed fields and lost the rest (Discover, 30 Nov 2026).
+        hint = f"Call {finish.name} again with all of its arguments, not only the ones fixed."
         messages.append({"role": "tool", "tool_call_id": call.id,
-                         "content": json.dumps({"status": "invalid", "warnings": problems})})
+                         "content": json.dumps({"status": "invalid", "warnings": [*problems, hint]})})
         trace.write("finish", step=step, valid=False, problems=problems, arguments=call.function.arguments)
         return None
     messages.append({"role": "tool", "tool_call_id": call.id, "content": "Submitted."})

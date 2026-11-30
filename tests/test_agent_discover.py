@@ -24,6 +24,7 @@ ERROR = openai.APIConnectionError(request=httpx.Request("POST", "https://example
 MEMBERS = {"AAPL": "0000320193", "MSFT": "0000789019", "NVDA": "0001045810", "GOOGL": "0001652044",
            "GOOG": "0001652044", "JPM": "0000019617"}
 LARGE = {"term": "large", "definition": "revenue of at least $10 billion", "question": "What revenue counts as large?"}
+IS_LARGE = {"metric": "revenue", "op": ">=", "value": 1e10}
 
 
 @pytest.fixture
@@ -58,7 +59,7 @@ def test_candidates_failing_the_10k_check_are_replaced_and_the_pick_is_researche
     asked = []
     result, client, events = find(
         tmp_path, declared,
-        spec(filters=[{"metric": "operating_margin", "op": ">", "value": 0.25}], top_k=1, terms=[LARGE]),
+        spec(filters=[{"metric": "operating_margin", "op": ">", "value": 0.25}, IS_LARGE], top_k=1, terms=[LARGE]),
         *research("AAPL", "0000320193"), ask=lambda term: asked.append(term.term) or "")
     assert result.status == "finished" and asked == ["large"]
     assert result.counts == {"screened": 5, "eligible": 4, "ranked": 4, "checked": 4, "rejected": 3,
@@ -143,11 +144,12 @@ def test_the_research_limit_returns_fewer_and_says_why(tmp_path, declared):
 
 def test_an_answer_revises_the_spec_and_unasked_terms_stay_assumed(tmp_path, declared):
     cheap = {"term": "cheap", "definition": "P/E below 20", "question": "What P/E is cheap?"}
-    revised = spec(filters=[{"metric": "operating_margin", "op": ">", "value": 5}],
+    revised = spec(filters=[{"metric": "operating_margin", "op": ">", "value": 5}, IS_LARGE],
                    price_checks=[{"metric": "pe", "op": "<", "value": 15}],
                    terms=[cheap | {"definition": "P/E below 15"}, LARGE])
     answers = {"cheap": "P/E below 15", "large": None}
-    result, client, events = find(tmp_path, declared, spec(terms=[cheap, LARGE]), revised,
+    first = spec(filters=[IS_LARGE], price_checks=[{"metric": "pe", "op": "<", "value": 20}], terms=[cheap, LARGE])
+    result, client, events = find(tmp_path, declared, first, revised,
                                   ask=lambda term: answers[term.term])
     assert result.interpretation.sources == {"cheap": "user", "large": "assumed"}
     assert "- cheap: P/E below 15" in client.requests[1]["messages"][-1]["content"]
@@ -160,6 +162,7 @@ def test_an_answer_revises_the_spec_and_unasked_terms_stay_assumed(tmp_path, dec
 def test_a_term_the_user_defined_up_front_is_not_asked(tmp_path, declared):
     valuation = {"term": "reasonable valuation", "definition": "P/E below 40", "question": "What P/E?"}
     result, client, events = find(tmp_path, declared, spec(filters=[{"metric": "operating_margin", "op": ">", "value": 5}],
+                                                          price_checks=[{"metric": "pe", "op": "<", "value": 40}],
                                                           terms=[valuation]),
                                   ask=lambda term: pytest.fail("asked"), defined={"reasonable valuation": "P/E below 40"})
     assert "The user defined these terms:\n- reasonable valuation: P/E below 40" in client.requests[0]["messages"][1]["content"]
@@ -255,7 +258,8 @@ def test_research_runs_with_no_claims_count_as_failed(tmp_path, declared):
 
 def test_a_spec_edited_directly_is_used_as_it_is_without_a_model_call(tmp_path, declared):
     cheap = {"term": "cheap", "definition": "P/E below 20", "question": "What P/E is cheap?"}
-    draft = {"rank_by": "operating_margin", "terms": [cheap, LARGE]}
+    draft = {"rank_by": "operating_margin", "filters": [IS_LARGE], "price_checks": [{"metric": "pe", "op": "<", "value": 20}],
+             "terms": [cheap, LARGE]}
     seen = []
 
     def edit(spec):

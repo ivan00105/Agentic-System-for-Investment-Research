@@ -72,6 +72,45 @@ class ScreenSpec(BaseModel):
     not_covered: list[str] = Field(default_factory=list, description="What the screen and checks can't express.")
 
 
+# Plain-word names for metrics whose snake_case name isn't how people write them.
+ALIASES = {"pe": ("p/e", "price/earnings", "price to earnings", "price-to-earnings"),
+           "ps": ("p/s", "price/sales", "price to sales", "price-to-sales"),
+           "pb": ("p/b", "price/book", "price to book", "price-to-book"),
+           "fcf": ("free cash flow",), "fcf_margin": ("free cash flow margin",),
+           "fcf_yield": ("free cash flow yield",), "revenue_growth": ("revenue increase", "sales growth"),
+           "max_drawdown": ("drawdown",), "market_cap": ("market capitalisation", "market capitalization")}
+_METRICS = get_args(Metric) + PRICE_METRICS + INSIDER_METRICS
+# Longest first, so "revenue growth" isn't also read as "revenue".
+_NAMES = sorted(((name, m) for m in _METRICS for name in {m, m.replace("_", " "), *ALIASES.get(m, ())}),
+                key=lambda pair: -len(pair[0]))
+
+
+def named_metrics(text: str) -> set[str]:
+    """The screen metrics a term's definition names, in snake_case or plain words."""
+    text, found = text.casefold(), set()
+    for name, metric in _NAMES:
+        pattern = rf"(?<![a-z0-9_/]){re.escape(name)}(?![a-z0-9_/])"
+        if re.search(pattern, text):
+            found.add(metric)
+            text = re.sub(pattern, " ", text)
+    return found
+
+
+class SubmittedSpec(ScreenSpec):
+    """The model's spec. A retry once sent only the fields it was told to fix (live run 30 Nov 2026), so a term
+    whose definition names a metric that nothing applies is sent back. A spec the user edits isn't checked."""
+
+    @model_validator(mode="after")
+    def _terms_are_applied(self):
+        used = {f.metric for f in self.filters} | {c.metric for c in self.price_checks} | {self.rank_by}
+        missing = [f"{t.term!r} ({', '.join(sorted(gap))})" for t in self.terms
+                   if (gap := named_metrics(t.definition) - used)]
+        if missing:
+            raise ValueError("these terms name metrics that no filter, price check or ranking applies: "
+                             + "; ".join(missing) + ". Apply them, or reword the definition.")
+        return self
+
+
 def unknown_fields(data, model: type[BaseModel] = ScreenSpec, at: str = "") -> list[str]:
     """Keys in a hand-edited spec that validation would silently drop (e.g. "filter" for "filters")."""
     if not isinstance(data, dict):
@@ -89,7 +128,7 @@ def unknown_fields(data, model: type[BaseModel] = ScreenSpec, at: str = "") -> l
 
 SUBMIT_SPEC = Finish("submit_screen_spec", "Hand in the screen spec: filters, ranking, price checks, how many "
                      "companies, every vague term with its definition and question, and what isn't covered.",
-                     ScreenSpec)
+                     SubmittedSpec)
 
 # How each term's definition was settled, as the shortlist shows it.
 SOURCES = {"user": "set by the user", "accepted": "proposed and accepted by the user",

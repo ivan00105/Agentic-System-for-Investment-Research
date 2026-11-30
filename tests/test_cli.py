@@ -86,7 +86,7 @@ def test_universe_runs_discover_and_shows_the_spec_before_research(tmp_path, mon
                     '  - {ticker: "JPM", cik: "0000019617", name: JPMorgan}\n', encoding="utf-8")
     valuation = {"term": "reasonable valuation", "definition": "P/E below 40", "question": "What P/E?"}
     spec = {"rank_by": "operating_margin", "filters": [{"metric": "operating_margin", "op": ">", "value": 0.25}],
-            "terms": [valuation]}
+            "price_checks": [{"metric": "pe", "op": "<", "value": 40}], "terms": [valuation]}
     client = FakeClient(reply(tool_calls=[("submit_screen_spec", spec)]))
     configure(monkeypatch, tmp_path, client)
     assert cli.main(["Find profitable tech at a reasonable valuation.", "--universe", str(path),
