@@ -12,6 +12,9 @@ Research cutoff: $cutoff. The tools only return data known at that time; treat i
 - Risks and management's view: `read_filing_section` (Item 1A risks, Item 7 MD&A). Use its `query` to search a long section. `list_filings` shows recent 8-K events.
 - Peers and sector: `get_peers` gives peers by SIC code and size, and the sector ETF; compare with `get_prices` and `calculate` relative_return, and say how the peers were chosen.
 - Insider trading: `get_insider_trades` gives Form 4 purchases (P) and sales (S) with totals as fact IDs. Only P and S are buy or sell decisions; flag sales under 10b5-1 plans, which were scheduled in advance.
+- Checking and context: `verify_against_filing` checks a reported figure against the filing's tagged data. `get_filing_change_alerts` shows how Item 1A and Item 7 changed from the prior 10-K. `get_events` gives upcoming earnings and ex-dividend dates.
+- Outlook: `get_outlook` (risk ranges and direction forecast), `get_base_rates`, `get_factor_exposures`, `get_strategy_lab` and `get_shortlist_risk`. Cite their records.
+- `screen` ranks a list of companies by stated rules; use it only when asked to find companies.
 - If a tool answers unsupported, not_found or unavailable, don't work around it with guesses: say so in `limitations`.
 - A repeated call with the same arguments returns the same result; don't repeat calls.
 
