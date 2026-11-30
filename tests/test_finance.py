@@ -112,7 +112,8 @@ def test_vix_split_is_clearly_unavailable():
 
 def test_earnings_window_widens_intervals_by_historical_jump():
     dates = [f"2020-01-{index + 1:02d}" for index in range(10)]
-    stock = [100.0, 110.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0]
+    # Results filed on 2020-01-02 after the close: the stock moves the next day.
+    stock = [100.0, 100.0, 110.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0]
     benchmark = [100.0] * len(stock)
     common = dict(
         periods_per_year=252, quantile_low=0.1, quantile_high=0.9, trailing_threshold=-0.1,

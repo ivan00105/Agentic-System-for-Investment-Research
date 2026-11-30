@@ -90,9 +90,12 @@ class RiskForecast:
 
 def _earnings_jump(closes: list[float], dates: list[str], earnings_dates: set[str]) -> float | None:
     jumps = []
-    for index, day in enumerate(dates):
-        if day in earnings_dates and index > 0 and closes[index - 1] > 0 and closes[index] > 0:
-            jumps.append(abs(closes[index] / closes[index - 1] - 1))
+    for day in earnings_dates:
+        # Close before the 8-K's day to close after it: results come before the open or after the close.
+        before = next((i for i in range(len(dates) - 1, -1, -1) if dates[i] < day), None)
+        after = next((i for i, d in enumerate(dates) if d > day), None)
+        if before is not None and after is not None and closes[before] > 0 and closes[after] > 0:
+            jumps.append(abs(closes[after] / closes[before] - 1))
     return statistics.median(jumps) if jumps else None
 
 
