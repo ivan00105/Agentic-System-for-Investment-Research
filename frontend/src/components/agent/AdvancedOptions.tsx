@@ -58,7 +58,7 @@ export function AdvancedOptions({find, options, onChange, onDefaults}: {
   }
   return <details className="agent-options" open={level === 'professional'}><summary>Advanced options</summary>
     <label>Agents<select value={options.condition || preset || ''} onChange={e => onChange({condition: e.target.value as Condition | ''})}>{!options.condition && !preset && <option value="">Set by the server</option>}{(['D', 'C', 'B'] as Condition[]).map(c => <option key={c} value={c}>{CONDITIONS[c]}</option>)}</select></label>
-    <p className="form-note">{find ? 'Find researches each pick in turn. Its default is one agent per pick, so a shortlist takes minutes rather than an hour.' : 'The default is the analyst team with critic: three analysts write the report and a critic checks it.'}</p>
+    <p className="form-note">{find ? 'Find researches each pick in turn. Its default is one agent per pick, so a shortlist takes minutes rather than an hour.' : 'The default is the analyst team with critic: three analysts gather the evidence, the coordinator writes the report and a critic checks it.'}</p>
     {configured.length > 1 && <label>Default model source<select value={options.modelSource || configured[0].id} onChange={e => { setSavedMsg(''); onChange({modelSource: e.target.value}) }}>
       {configured.map(source => <option key={source.id} value={source.id}>{source.label}: {source.model}</option>)}
     </select></label>}
