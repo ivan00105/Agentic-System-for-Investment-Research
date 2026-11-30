@@ -55,16 +55,14 @@
     <p class="eyebrow">stock_research · diagrams</p>
     <h1>Project diagrams</h1>
     <p class="subtitle">Start at the top and zoom in. Each level opens up one box from the level above, in the
-    spirit of the C4 model (context, then containers, then components). Planned parts are dashed, except in
-    "Today vs target", which puts them in its own Target panel. Checked against the code and PROJECT_GUIDE.md; redraw them when the
-    architecture changes.</p>
+    spirit of the C4 model (context, then containers, then components). The overview and the roles matrix are the
+    final report's Figures 1 and 3 (checked against commit 9b1c804); redraw them when the architecture changes.</p>
     <ol>
       <li class="card"><div class="lvl">Level 0<span>Example</span></div><div><a href="01-how-it-works.html">How it works, by example</a><p>One real NVIDIA question from input to output: what ran, how a mistake got caught, and the cited report.</p></div></li>
-      <li class="card"><div class="lvl">Level 0<span>Overview</span></div><div><a href="02-today-vs-target.html">Today vs target</a><p>The whole system on one page: what is built now, the finished plan, and every difference between them.</p></div></li>
-      <li class="card"><div class="lvl">Level 1<span>Code</span></div><div><a href="03-code-layers.html">Code layers</a><p>How the code is split into six layers, and the rule that each layer only calls the ones below it.</p></div></li>
+      <li class="card"><div class="lvl">Level 1<span>Overview</span></div><div><a href="system-overview.svg">System overview</a><p>Entry points, the agent roles, 18 tools, data providers, the layer rule and the controls the program owns.</p></div></li>
       <li class="card"><div class="lvl">Level 2<span>Flow</span></div><div><a href="04-check-run.html">One Check run (condition D)</a><p>Coordinator, analysts, critic and the code checker: who does what, in order, during one research run.</p></div></li>
       <li class="card"><div class="lvl">Level 2<span>Flow</span></div><div><a href="05-discover-run.html">One Discover run</a><p>From your criteria to a shortlist: the spec, the screen, the 10-K check, the research runs and when it stops.</p></div></li>
-      <li class="card"><div class="lvl">Level 3<span>Detail</span></div><div><a href="06-roles-tools-data.html">Roles, tools and data</a><p>Which role may run which tool, and where each tool's data comes from, built and planned.</p></div></li>
+      <li class="card"><div class="lvl">Level 3<span>Detail</span></div><div><a href="roles-tools.svg">Roles and tools</a><p>Which role may run which of the 18 tools (the program refuses the rest).</p></div></li>
     </ol>
   </main>
 </body>

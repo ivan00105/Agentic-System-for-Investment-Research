@@ -267,8 +267,8 @@ INSIDER_FETCH_WORKERS = 8
 # about 30 per analyst). A Check or Compare question needs roughly 8-20 calls. Reaching the guard asks
 # the model once for its best report or findings from what it has, marked "stopped at limit"; it never errors.
 AGENT_MAX_STEPS = 30
-# Condition B's self-review (REFERENCE §7): when the checker flags the draft, the flags go back to
-# the model this many times so it can fix them. They share the step guard above.
+# Self-review (REFERENCE §7): the first pass always runs and looks for the critic's issue types; a further pass runs
+# only while the checker still flags the draft. At most this many passes, sharing the step guard above.
 AGENT_SELF_REVIEW_PASSES = 1
 # Condition D's critic (REFERENCE §3): reviews of the report per run. After a review with a material objection the
 # coordinator revises the report and the critic reviews it again; it stops sooner once no material objection has a

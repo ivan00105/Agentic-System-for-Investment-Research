@@ -1,5 +1,6 @@
 """The critic and the revision loop, evaluation condition D (REFERENCE §3, §7): condition C's analyst team, then
-up to config.AGENT_CRITIC_ROUNDS reviews by a critic, the same loop with read-only tools plus verify_against_filing.
+up to config.AGENT_CRITIC_ROUNDS reviews by a critic: the same loop with every registry tool except screen, all of
+which only read or recompute.
 
 The critic hands in objections, each tied to a claim ID and version. The coordinator routes each to the analyst that
 owns the claim (a follow-up through ask_<role>, which continues that analyst's conversation) and answers with a

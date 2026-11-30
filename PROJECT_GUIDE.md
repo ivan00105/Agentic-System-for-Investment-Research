@@ -10,7 +10,7 @@ Revised 2 November 2026 after reviewing the code, the course guideline and every
 
 - **Product:** an AI **equity research team** for US stocks. You can **Check** a stock ("is this a good business, what are the risks, what's the outlook?") or **Discover** stocks that match what you want, with every number traced to a source.
 - **Agentic core:** a coordinator plans the work and sends it to specialist analysts (fundamentals, filings & events, market & valuation). They use real tools. A critic challenges the draft and the team fixes what it can. A separate statistical outlook gives forecasts with their track records; no LLM writes its numbers.
-- **Where we are:** the data plumbing, the Phase 1 tools (`tools/`, 8 tools), the Phase 2 single agent (condition B), the Phase 3 analyst team (C), the Phase 4 critic with its revision loop (D) and Phase 5 Discover over a declared universe are built, in the CLI and in the web app (Phase 7): one question box that runs B, C or D (default D), Find for Discover, History and a Setup & status page. The old fixed pipeline (baseline A) has no page: it is only the no-AI control in the Phase 8 evaluation (`eval/baseline_a.py`). The Phase 8 evaluation runner works; the rest of the case set and the full A–D run are next.
+- **Where we are:** the data plumbing, the Phase 1 tools (`tools/`, 8 tools; 18 registered now), the Phase 2 single agent (condition B), the Phase 3 analyst team (C), the Phase 4 critic with its revision loop (D) and Phase 5 Discover over a declared universe are built, in the CLI and in the web app (Phase 7): one question box that runs B, C or D (default D), Find for Discover, History and a Setup & status page. The old fixed pipeline (baseline A) has no page: it is only the no-AI control in the Phase 8 evaluation (`eval/baseline_a.py`). The Phase 8 evaluation runner works; the rest of the case set and the full A–D run are next.
 - **Approach:** don't rewrite. Build `tools/` and `agents/` **next to** the existing code. The old pipeline becomes evaluation baseline **A**. Remove old scaffolding only where it blocks the new work.
 - **AI is always on.** It was "optional" only because it wasn't built. A no-LLM mode remains only as baseline A, the evaluation's control. With no API key, a question starts nothing and says what to set in `.env`, and the Setup page shows it.
 - **Outlook (Phase 6, decided 8 Nov 2026):** forecasts you can check. A risk forecast (how much the stock may move), a business forecast (how often companies like it kept growing, from SEC data) and what today's price already assumes lead; the direction forecast comes last with its measured skill, which is close to a coin flip. Quant analysis (factor exposures, a strategy lab, shortlist risk) sits beside it. Spec in REFERENCE §6.
@@ -75,12 +75,12 @@ flowchart TD
     CO --> FA[Fundamentals analyst]
     CO --> FE[Filings & events analyst]
     CO --> MV[Market & valuation analyst]
-    CO --> OM[Outlook<br/>risk, business and direction forecasts<br/>statistical, not LLM]
+    MV --> OM[Outlook tools<br/>risk, business and direction forecasts<br/>statistical, not LLM]
     FA & FE & MV & OM -->|findings with IDs| DR[Draft report]
     DR --> CK[Checker: deterministic<br/>every number/citation resolves]
     CK --> CR[Critic: objections per claim]
     CR -->|material objection + feasible fix| CO
-    CR -->|nothing left to fix| FIN[Final report + trace<br/>supported / qualified / abstained]
+    CR -->|nothing left to fix| FIN[Final report + trace<br/>cited / qualified / abstained]
     FIN --> TR[(Trace file per run:<br/>every step and frozen evidence)]
 ```
 
@@ -96,7 +96,10 @@ flowchart TD
 | `get_prices` | daily raw + adjusted prices (Tiingo, yfinance backup; swappable, source always labelled) | new |
 | `screen` | pass / fail / unknown over a universe, ranked by a stated rule | fix `screening.py` |
 | `verify_against_filing` | cross-check a number against the 10-K's tagged financial data | **reuse the existing XBRL code as a critic tool** |
-| `get_outlook`, `get_base_rates`, `get_factor_exposures` | risk and direction forecasts, events and the option-implied range; next-year base rates for growth and margins; factor betas (REFERENCE §6) | Phase 6 |
+| `get_outlook`, `get_base_rates`, `get_factor_exposures` | risk and direction forecasts; next-year base rates for growth and margins; factor betas (REFERENCE §6) | built |
+| `get_strategy_lab`, `get_shortlist_risk` | Ken French factor strategy summaries; pair correlations and basket volatility for a shortlist | built |
+| `get_events`, `get_filing_change_alerts` | upcoming earnings and ex-dividend dates; Item 1A / Item 7 text change against the prior 10-K | built |
+| `get_macro`, `get_insider_trades`, `get_peers` | rates and macro release dates; Form 4 purchases and sales; SIC peers and sector ETF | built |
 
 Role contracts, objection outcomes, discover rules and security rules: [REFERENCE §2–4, §8](docs/REFERENCE.md).
 
@@ -264,7 +267,7 @@ src/research_assistant/
   data/            # external data only: providers.py (registry + status), sec.py, prices_<vendor>.py, cache.py
   finance/         # pure calculations (no I/O): margins, growth, valuation, risk
   tools/           # one file per tool + registry.py (name, schema, function)
-  agents/          # loop.py (generic tool loop), roles.py, runner.py (one run, B and C), team.py (coordinator + analysts), critic.py
+  agents/          # loop.py (generic tool loop), roles.py, runner.py (one run, B, C and D), team.py (coordinator + analysts), critic.py
     prompts/       # one .md per role
   outlook/         # forecasts and the live log; maths in finance/, served as tools
   pipeline.py      # today's deterministic flow = baseline A
@@ -365,7 +368,7 @@ Licences don't matter here (it's an academic project): calling a library and cop
 ### Phase 2: Single agent loop
 - [x] `agents/loop.py`: plan → Chat Completions tool-calling loop → structured draft with `{fact:ID}`/`{calc:ID}` placeholders → deterministic checker. Trace saved.
   - The trace is one append-only JSONL file per run in `data/traces/` (every model call, tool call, result and token count). It moves into SQLite when the UI needs it (Phase 7).
-  - Condition B includes REFERENCE §7's one self-review pass: when the checker flags the draft, the flags go back to the model once (`AGENT_SELF_REVIEW_PASSES`); leftover flags stay visible in the report. The report already uses the Phase 3 shape (summary, key numbers, bull vs bear, risks, what would change the view, limitations) so A–D compare like for like.
+  - Condition B includes REFERENCE §7's one self-review pass: the first pass always runs and also looks for the critic's issue types; a further pass runs only while the checker flags (`AGENT_SELF_REVIEW_PASSES`); leftover flags stay visible in the report. The report already uses the Phase 3 shape (summary, key numbers, bull vs bear, risks, what would change the view, limitations) so A–D compare like for like.
 - [x] CLI: `python -m research_assistant.cli "question"`.
 - **Done when:** the Check and Compare examples give sensible, fully cited reports. This set-up is evaluation condition **B**.
   - Checked live on 3 Nov 2026 with `deepseek/deepseek-v4.1-flash` on OpenRouter: Check (NVIDIA) and Compare (Apple vs Microsoft) both finished with every section cited and no checker flags left after the self-review pass (first drafts: 3 and 22 flags, mostly figures copied from filing text). About 3 minutes, 12–13 model calls, 60–75 tool calls, 0.6–0.75 M tokens and $0.03–0.08 per run (prompt tokens dominate: each step resends the whole context, so prompt caching is the first cost lever). Reports cite fact, calc, filing-text and verify_against_filing records, attribute management claims, flag misaligned fiscal years and say no outlook model exists. Fixed during the check: upstream 429s (agents now retry 6 times and let OpenRouter use another host of the same model), a NaN Yahoo close that crashed market_cap, tool exceptions that ended a run, and checker false positives (citations written as `calc:ID`, names such as H20 or SIC 3674).
@@ -404,7 +407,7 @@ Decided 8 Nov 2026 ([REFERENCE §6](docs/REFERENCE.md#6-outlook-specification)):
 - [x] **Business forecast, the outside view** (`get_base_rates`): for the company's latest year, the next-year spread (10th, 50th and 90th percentile, and the chance above a few thresholds) of revenue growth and operating-margin change among comparable company-years (by size, growth or margin). The sample is every SEC filer above a revenue floor each year, dead and acquired ones included, using first-reported 10-K values filed before the cutoff, so it has no survivorship or look-ahead. Test: walk-forward by year (learn on earlier years, score the next), Brier skill against one base rate, reliability by bucket with counts, and how often the 10-90% band holds.
   - Corrected 25 Nov 2026: a quarter tagged in a 10-K had replaced the full year in 75 of 115 cached companies. Only full years count now, and years pair by date (52/53-week filers). Not built: the sample is the CIKs the agent passes, not every SEC filer, and no walk-forward result is in the repo.
   - Probe on the 82 companies in the SEC cache (8 Nov 2026, survivors only): P(next-year growth above 10%), learned on years up to 2016 and scored on 2017 on, had Brier skill +11.5%; the buckets said 59, 70 and 76% and came true 60, 71 and 77% of the time.
-- [x] **The critic checks stories against base rates**: the critic and the fundamentals analyst get `get_base_rates`. A claim that needs growth or margins outside the band for its reference class (rarer than 10 in 100 comparable cases) is a "misleading certainty" objection citing the record. The host adds the objection deterministically as a guard in addition to the critic prompt; unit cases cover over-optimistic growth and margin bull claims.
+- [x] **The critic checks stories against base rates**: the critic, the fundamentals analyst and the market analyst get `get_base_rates`. A claim that needs growth or margins outside the band for its reference class (rarer than 10 in 100 comparable cases) is a "misleading certainty" objection citing the record. The host adds the objection deterministically as a guard in addition to the critic prompt; unit cases cover over-optimistic growth and margin bull claims.
 - [x] **What's priced in** (`calculate` formula `implied_growth`): a reverse DCF that solves for the yearly revenue growth today's market cap needs over the next 10 years, at a stated margin, reinvestment rate and discount rate (T-bill from `get_macro` plus Damodaran's equity risk premium), shown as a small sensitivity table, then placed on the spread of real 10-year revenue growth among comparable companies ("N of 100 comparable companies did that"), not the one-year spread compounded. SEC XBRL starts in 2009-2011, so only a few 10-year cohorts exist; the card says how many. The base-rate part is tested; the arithmetic is shown, not scored.
 - [ ] **Risk forecast** (`get_outlook`): an 80% range and the chance of trailing SPY by more than 10% over 5 and 20 sessions. Volatility from HAR (daily, weekly and monthly components), ranges from the stock's own fat-tailed quantiles rather than a bell curve, an earnings jump when results fall inside the window (from past results-day moves), and an adaptive conformal update that keeps coverage on target. Also a beta from down days only and a replay of past selloffs. Sessions come from `exchange_calendars`. Test: walk-forward coverage by year, with and without earnings in the window, calm and nervous markets (VIX); interval score against EWMA (78.4% coverage in the probe) and a constant range.
   - Implemented coverage primitives and tests: the existing walk-forward helper has year coverage and interval score tests; pure Kupiec count-test and Christoffersen independence-test helpers now have unit coverage. The calm/nervous/VIX split is unavailable because `get_macro` exposes no VIX series, so it is explicitly marked unavailable rather than silently skipped or substituted.
@@ -517,6 +520,6 @@ With 3 people: merge Data + Outlook, merge UI + Evaluation/report, and keep Agen
 | `PROJECT_GUIDE.md` | This file: vision, status, plan. **The only status doc.** |
 | `docs/REFERENCE.md` | Rules, finance cautions, evaluation, outlook spec, resources, and the **adopt-or-build table** (check it before writing a tool or adding a dependency) |
 | `AGENTS.md` / `CLAUDE.md` | Rules for humans and AI coding tools (Phase 0). `CLAUDE.md` only imports `AGENTS.md`. |
-| `docs/diagrams/` | Six diagrams from overview to detail, built vs planned (open `index.html`); redraw when the architecture changes |
+| `docs/diagrams/` | Five diagrams from overview to detail (open `index.html`); redraw when the architecture changes |
 | `docs/archive/` | Old plans and records, kept for history; never the current instruction |
 | `.archify/`, `graphify-out/` | Local visual aids, git-ignored; regenerate after the architecture changes |
