@@ -9,6 +9,7 @@ its own trace, and the Discover run's totals add theirs in.
 """
 import re
 from dataclasses import asdict, dataclass, field
+from decimal import Decimal
 from pathlib import Path
 from typing import Callable
 
@@ -16,7 +17,7 @@ from .. import config
 from ..data.universe import Universe
 from ..model_access import ModelSettings, client_for_role, decoding_record
 from ..tools.result import ToolContext
-from .acceptance import Acceptance, Verdict, threshold
+from .acceptance import Acceptance, Line, Verdict, threshold
 from .discover_report import render, spec_lines
 from .discover_spec import Interpretation, ScreenSpec, Term, interpret
 from .runner import AgentRun
@@ -106,7 +107,9 @@ def run(question: str, client, settings: ModelSettings, context: ToolContext, un
                          "replacements). Raise --replacements to research more candidates.")
             break
         with trace.acting_as("host"):
-            candidate.verdict = host.check(candidate.cik, candidate.tickers, [*spec.filters, *spec.price_checks])
+            candidate.verdict = host.check(candidate.cik, candidate.tickers, [*spec.filters, *spec.price_checks],
+                                           spec.rank_by)
+            _flag_rank_drift(candidate, spec.rank_by)
         trace.write("candidate", rank=candidate.rank, cik=candidate.cik, name=candidate.name,
                     verdict=candidate.verdict.state, lines=[asdict(line) for line in candidate.verdict.lines])
         if candidate.verdict.state != "pass":
@@ -136,6 +139,16 @@ def run(question: str, client, settings: ModelSettings, context: ToolContext, un
         notes.append(f"Every ranked candidate was checked: {counts['returned']} of the {top_k} asked for passed.")
     return _close(trace, question, settings, context, universe, found, condition, ranked, counts, notes, None,
                   top_k=top_k)
+
+
+def _flag_rank_drift(candidate: Candidate, rank_by: str) -> None:
+    """Say so when the filing's value for the ranking metric is far from the frame value that placed the company."""
+    framed, filed = candidate.values.get(rank_by), candidate.verdict.rank_value
+    if framed is None or filed is None or Decimal(framed) == 0:
+        return
+    if abs(filed - Decimal(framed)) / abs(Decimal(framed)) > Decimal(str(config.DISCOVER_RANK_DRIFT)):
+        candidate.verdict.lines.append(Line("pass", f"Ranked on {rank_by.replace('_', ' ')} {framed} from the SEC frame, "
+                                                    f"but its latest 10-K gives {filed}: the rank may be wrong."))
 
 
 def _brief(question: str, candidate: Candidate, spec, universe: Universe, pick: int, top_k: int) -> str:

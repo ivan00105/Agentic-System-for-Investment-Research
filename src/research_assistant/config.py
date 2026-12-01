@@ -304,6 +304,9 @@ DISCOVER_DEFAULT_TOP_K = 3
 # a few replacements", user-adjustable with --replacements). Candidates the deterministic check rejects cost no
 # model call and don't count. On reaching it the shortlist returns fewer picks and says why.
 DISCOVER_MAX_REPLACEMENTS = 3
+# A candidate whose ranking metric differs this much (as a fraction) between the SEC frame that ranked it and its
+# latest 10-K gets a flagged line, since frames can hold a wrong or restated value. The pick is kept, not rejected.
+DISCOVER_RANK_DRIFT = 0.25
 # The set-up of a Research or Check run started from the web page, unless Advanced options pick another: D, the
 # analyst team with its critic, is the full design.
 WEB_RESEARCH_CONDITION = "D"

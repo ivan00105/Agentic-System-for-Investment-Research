@@ -219,6 +219,22 @@ def test_a_margin_above_100_percent_is_unknown_but_still_cited(tmp_path):
     assert context.records[line.ids[0]]["formula"] == "ratio"
 
 
+def test_a_rank_value_far_from_its_frame_value_is_flagged_not_rejected(tmp_path):
+    # Medline: the frame said $1.157T net income, its 10-K says $1.2B; it still passes net_income > 0.
+    filing = {"accn": "0000000001-25-000001", "form": "10-K", "filed": "2025-11-21", "start": "2024-09-01",
+              "end": "2025-08-31"}
+    facts = {"cik": 1, "entityName": "Medline", "facts": {"us-gaap": {
+        "NetIncomeLoss": {"units": {"USD": [filing | {"val": 1_200_000_000}]}}}}}
+    files = SecFiles({"/api/xbrl/companyfacts/CIK0000000001.json": httpx.Response(200, json=facts)})
+    context = make_context(tmp_path, files=files)
+    verdict = Acceptance(context, Trace.new(tmp_path / "traces")).check(
+        "0000000001", [], [Filter(metric="net_income", op=">", value=0)], "net_income")
+    assert verdict.state == "pass" and verdict.rank_value == 1_200_000_000
+    candidate = discover.Candidate(1, "0000000001", "Medline", [], {"net_income": "1157000000000"}, verdict)
+    discover._flag_rank_drift(candidate, "net_income")
+    assert "latest 10-K gives 1200000000" in verdict.lines[-1].text and verdict.state == "pass"
+
+
 def test_the_bundled_universe_is_declared_with_its_source():
     sp500 = universe.load("sp500_tech")
     assert len(sp500.members) == 97 and len(sp500.ciks) == 94  # GOOG/GOOGL, FOX/FOXA, NWS/NWSA
