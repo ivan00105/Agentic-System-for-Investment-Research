@@ -74,6 +74,9 @@ def test_typical_results_move_spans_the_day_after_each_results_8k(tmp_path, monk
     record = next(r for r in context.records.values() if r.get("formula") == "typical_results_day_move")
     assert record["value"] == 0.075 and record["inputs"]["earnings_dates"] == ["2026-04-30", "2026-07-30"]
     assert not warnings
+    from research_assistant.agents.evidence import SavedRun, _recompute_event_market_view
+    replay = _recompute_event_market_view(record, SavedRun([], dict(context.records), {}, None, None))
+    assert replay.data["value"] == record["value"]
 
 
 def test_live_option_range_is_at_the_money_straddle(tmp_path, monkeypatch):
