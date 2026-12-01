@@ -161,3 +161,11 @@ def test_an_old_trace_still_renders():
 
 def test_every_registry_tool_has_a_plain_title():
     assert set(REGISTRY) <= set(TOOLS)
+
+
+def test_a_candidate_line_says_why_the_check_came_out_as_it_did():
+    from research_assistant.agents.progress import describe
+    base = {"kind": "candidate", "rank": 1, "name": "ACME", "verdict": "unknown"}
+    lines = [{"state": "pass", "text": "revenue > $1: ok"}, {"state": "unknown", "text": "pe: no net income fact"}]
+    assert describe(base | {"lines": lines}).endswith("check unknown (pe: no net income fact)")
+    assert "no filters" in describe(base | {"verdict": "pass", "lines": []})
