@@ -165,6 +165,7 @@ def report(path: Path) -> dict | None:
         status = (empty_status(key, answered=bool(checked["sections"].get("summary"))) if not claims
                   else "qualified" if any(c["flags"] for c in claims) else "cited")
         sections.append({"key": key, "heading": heading, "status": status, "claims": claims})
+    places = _places(checked)
     outlook = [
         r for r in run.records.values()
         if r.get("kind") == "calc"
@@ -179,7 +180,7 @@ def report(path: Path) -> dict | None:
     return {"status": end["status"], "status_label": RUN_STATUS.get(end["status"], end["status"]),
             "error": end.get("error"), "sections": sections, "limitations": checked.get("limitations", []),
             "flags": [f"{flag['where']}: {flag['problem']}" for flag in checked.get("flags", [])],
-            "objections": [_objection(o) for o in end.get("objections") or []],
+            "objections": [_objection(o, places) for o in end.get("objections") or []],
             "sources": [_source(n, i, run.records) for i, n in number.items()],
             "figures": figures(checked["sources"], _shown(end, run.records), run.records) if checked else None,
             "raw": raw(checked["sources"], run.records) if checked else [],
@@ -244,9 +245,17 @@ def _shown(end: dict, records: dict[str, dict]) -> list[str]:
     return [r["id"] for text in texts for m in PLACEHOLDER.finditer(text) if (r := lookup(records, m[2], m[1]))]
 
 
-def _objection(o: dict) -> dict:
-    """One critic objection; `meaning` says what its issue type means, `notes` why it ended as it did."""
-    return {"claim": o["claim"], "version": o["version"], "where": o.get("where"),
+def _places(checked: dict) -> dict[str, str]:
+    """Each claim's place in the final report, e.g. {"claim-1a2b": "risks[12]"}."""
+    return {c["id"]: f"{key}[{i}]" for key, claims in (checked.get("sections") or {}).items()
+            for i, c in enumerate(claims) if c.get("id")}
+
+
+def _objection(o: dict, places: dict[str, str]) -> dict:
+    """One critic objection; `meaning` says what its issue type means, `notes` why it ended as it did. `where` is
+    the claim's place in the final report (None once it was removed), not in the draft the critic read."""
+    where = places.get(o["claim"], None if places else o.get("where"))
+    return {"claim": o["claim"], "version": o["version"], "where": where,
             "issue": o["issue"].replace("_", " "), "meaning": ISSUES.get(o["issue"]), "material": o["material"],
             "problem": o["problem"], "outcome": o["outcome"], "explanation": o.get("explanation"),
             "notes": o.get("notes") or []}
