@@ -2,7 +2,8 @@
 asked about or stated), `screen` ranks a declared universe, and each ranked candidate in turn gets the acceptance
 test on its latest 10-K and price, then a research run by condition B, C or D. A candidate that fails the test, or
 whose research fails (including a run that ends with no claims in any section), is replaced by the next one. The
-result is a shortlist with counts; fewer than k is fine and says why.
+research runs for picks still needed run at once (config.AGENT_WORKERS). The result is a shortlist with counts;
+fewer than k is fine and says why.
 
 The Discover trace holds the spec step, the host's tool calls and one event per candidate; each research run keeps
 its own trace, and the Discover run's totals add theirs in.
@@ -10,6 +11,7 @@ its own trace, and the Discover run's totals add theirs in.
 import re
 from dataclasses import asdict, dataclass, field
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from typing import Callable
 
@@ -20,6 +22,7 @@ from ..tools.result import ToolContext
 from .acceptance import Acceptance, Line, Verdict, threshold
 from .discover_report import render, spec_lines
 from .discover_spec import Interpretation, ScreenSpec, Term, interpret
+from .loop import at_once
 from .runner import AgentRun
 from .trace import Trace, _zero
 
@@ -96,8 +99,35 @@ def run(question: str, client, settings: ModelSettings, context: ToolContext, un
                       f"The screen came back {screened.status}: {' '.join(screened.warnings)}", top_k=top_k)
     ranked = [Candidate(c["rank"], c["cik"], c["name"], c["tickers"], c["values"]) for c in screened.data["candidates"]]
     budget, notes, researched = top_k + replacements, list(screened.warnings), 0
+
+    def research_wave(wave: list[Candidate], picked: int):
+        """Research the wave's candidates at once, then record each in rank order. A candidate's pick number assumes
+        the ones before it in the wave are picked; it is off only if one of those fails."""
+        jobs = []
+        for n, candidate in enumerate(wave):
+            brief = _brief(question, candidate, spec, universe, picked + n + 1, top_k)
+            child = Trace.new(trace.path.parent, echo, parent_run_id=trace.run_id)
+            trace.write("research_start", rank=candidate.rank, cik=candidate.cik, name=candidate.name, question=brief,
+                        run_id=child.run_id)
+            jobs.append((candidate, brief, child, research, client, settings, context))
+        if len(jobs) == 1:
+            _research(*jobs[0])
+        else:
+            at_once([partial(_research, *job) for job in jobs], context.stop)
+        for candidate in wave:
+            run = candidate.run
+            if run is not None and run.status != "failed" and not any(run.report.sections.values()):
+                candidate.error = ("The research run stopped at its step limit with no claims." if
+                                   run.status == "stopped_at_limit" else "The research run abstained in every section.")
+            candidate.outcome = ("research failed" if run is None or run.status == "failed" or candidate.error
+                                 else "picked")
+            trace.write("research_end", rank=candidate.rank, cik=candidate.cik, run_id=run and run.run_id,
+                        trace=run and str(run.trace_path), status=run.status if run else "crashed",
+                        error=candidate.error or (run.error if run else None), totals=run.totals if run else None)
+
+    wave: list[Candidate] = []  # passed the check, waiting to be researched
     for candidate in ranked:
-        if sum(c.outcome == "picked" for c in ranked) == top_k:
+        if (picked := sum(c.outcome == "picked" for c in ranked)) == top_k:
             break
         if context.stop.is_set():
             notes.append("Cancelled: the candidates after this point were not checked or researched.")
@@ -115,25 +145,15 @@ def run(question: str, client, settings: ModelSettings, context: ToolContext, un
         if candidate.verdict.state != "pass":
             candidate.outcome = "rejected"
             continue
-        researched += 1
-        brief = _brief(question, candidate, spec, universe, sum(c.outcome == "picked" for c in ranked) + 1, top_k)
-        child = Trace.new(trace.path.parent, echo, parent_run_id=trace.run_id)
-        trace.write("research_start", rank=candidate.rank, cik=candidate.cik, name=candidate.name, question=brief,
-                    run_id=child.run_id)
-        try:
-            candidate.run = research(brief, client, settings, ToolContext(
-                cutoff=context.cutoff, sec=context.sec, price_providers=context.price_providers,
-                cache_dir=context.cache_dir, stop=context.stop), trace=child)
-        except Exception as exc:  # a bug in one research run must not lose the others; its own trace shows where
-            candidate.error = f"The research run crashed ({type(exc).__name__}: {exc}). This is a bug."
-        run = candidate.run
-        if run is not None and run.status != "failed" and not any(run.report.sections.values()):
-            candidate.error = ("The research run stopped at its step limit with no claims."
-                               if run.status == "stopped_at_limit" else "The research run abstained in every section.")
-        candidate.outcome = "research failed" if run is None or run.status == "failed" or candidate.error else "picked"
-        trace.write("research_end", rank=candidate.rank, cik=candidate.cik, run_id=run and run.run_id,
-                    trace=run and str(run.trace_path), status=run.status if run else "crashed",
-                    error=candidate.error or (run.error if run else None), totals=run.totals if run else None)
+        # Research runs take minutes, so up to AGENT_WORKERS run at once, one per pick still needed and within the
+        # limit. Checks stay in rank order, so the same candidates are checked, researched and picked as one by one.
+        wave.append(candidate)
+        if len(wave) == min(top_k - picked, budget - researched, config.AGENT_WORKERS):
+            researched += len(wave)
+            research_wave(wave, picked)
+            wave = []
+    if wave:  # the ranking ran out, or the run was cancelled, before the wave filled up
+        research_wave(wave, sum(c.outcome == "picked" for c in ranked))
     counts = _counts(screened.data["counts"], ranked, top_k)
     if counts["returned"] < top_k and not any(n.startswith("Stopped at the research limit") for n in notes):
         notes.append(f"Every ranked candidate was checked: {counts['returned']} of the {top_k} asked for passed.")
@@ -149,6 +169,15 @@ def _flag_rank_drift(candidate: Candidate, rank_by: str) -> None:
     if abs(filed - Decimal(framed)) / abs(Decimal(framed)) > Decimal(str(config.DISCOVER_RANK_DRIFT)):
         candidate.verdict.lines.append(Line("pass", f"Ranked on {rank_by.replace('_', ' ')} {framed} from the SEC frame, "
                                                     f"but its latest 10-K gives {filed}: the rank may be wrong."))
+
+
+def _research(candidate: Candidate, brief: str, child: Trace, research: Research, client, settings, context):
+    try:
+        candidate.run = research(brief, client, settings, ToolContext(
+            cutoff=context.cutoff, sec=context.sec, price_providers=context.price_providers,
+            cache_dir=context.cache_dir, stop=context.stop), trace=child)
+    except Exception as exc:  # a bug in one research run must not lose the others; its own trace shows where
+        candidate.error = f"The research run crashed ({type(exc).__name__}: {exc}). This is a bug."
 
 
 def _brief(question: str, candidate: Candidate, spec, universe: Universe, pick: int, top_k: int) -> str:

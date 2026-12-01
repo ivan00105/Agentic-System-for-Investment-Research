@@ -5,6 +5,7 @@ Every role is the same loop (loop.py) with its own prompt and tools (roles.py). 
 coordinator's loop, so the coordinator decides whom to ask, what, and whether to follow up. The analysts share
 the run's records, trace and claim ledger, and every trace event names the role that wrote it.
 """
+import threading
 from functools import partial
 from pathlib import Path
 from typing import Callable
@@ -62,8 +63,10 @@ class Desk:
         self.log: list[str] = []  # one line per request, for the report's "Who did what"
         self.asked: list[str] = []  # the role asked, per request, so the critic's routing can be checked
         self._clients: dict[tuple, object] = {}
+        self.lock = threading.Lock()
 
     def _client_for(self, role_name: str):
+        """The role's routed client, made once; call it under self.lock, as analysts can start at once."""
         routed = self.base_settings.for_role(role_name)
         key = (routed.provider, routed.base_url, routed.api_key, routed.model)
         base_key = (self.base_settings.provider, self.base_settings.base_url,
@@ -87,27 +90,34 @@ class Desk:
                           f"{role.name} analyst") for role in ANALYSTS)
 
     def ask(self, role: Role, args: AnalystTask, context: ToolContext) -> ToolResult:
-        follow_up = role.name in self.conversations
-        role_client, role_settings = self._client_for(role.name)
-        model, kwargs = role_settings.model, role_settings.agent_kwargs()
-        self.asked.append(role.name)
-        if follow_up:
-            messages = self.conversations[role.name]
-            # The analyst never sees the claim IDs its findings got, so it couldn't revise one as a new version.
-            earlier = "".join(f"\n- {i} v{len(self.ledger.versions[i])}: {self.ledger.versions[i][-1]['text']}"
-                              for i in self.ledger.latest.get(role.name, []))
-            messages.append({"role": "user", "content": f"Follow-up from the coordinator:\n{args.task}" + (
-                f"\n\nYour findings so far, by claim ID (keep the ID in `id` to revise one):{earlier}" if earlier else "")})
-        else:
-            messages = self.conversations[role.name] = [
-                {"role": "system", "content": prompts.role(role.name, context.cutoff.isoformat())},
-                {"role": "user", "content": f"The user's question: {self.question}\n\n"
-                                            f"Your task from the coordinator:\n{args.task}"}]
+        # Analysts asked in one step run at once (loop.py) and share the ledger, records and log, so only their own
+        # loops run outside this lock. One analyst's requests never overlap: the loop runs a tool's calls in order.
+        with self.lock:
+            follow_up = role.name in self.conversations
+            role_client, role_settings = self._client_for(role.name)
+            model, kwargs = role_settings.model, role_settings.agent_kwargs()
+            self.asked.append(role.name)
+            line = len(self.log)
+            self.log.append("")  # this request's line, filled in when it ends
+            if follow_up:
+                messages = self.conversations[role.name]
+                # The analyst never sees the claim IDs its findings got, so it couldn't revise one as a new version.
+                earlier = "".join(f"\n- {i} v{len(self.ledger.versions[i])}: {self.ledger.versions[i][-1]['text']}"
+                                  for i in self.ledger.latest.get(role.name, []))
+                messages.append({"role": "user", "content": f"Follow-up from the coordinator:\n{args.task}" + (
+                    f"\n\nYour findings so far, by claim ID (keep the ID in `id` to revise one):{earlier}"
+                    if earlier else "")})
+            else:
+                messages = self.conversations[role.name] = [
+                    {"role": "system", "content": prompts.role(role.name, context.cutoff.isoformat())},
+                    {"role": "user", "content": f"The user's question: {self.question}\n\n"
+                                                f"Your task from the coordinator:\n{args.task}"}]
         with self.trace.acting_as(role.name):
             self.trace.write("analyst_start", task=args.task, follow_up=follow_up,
                              provider=role_settings.provider, model=role_settings.model)
             result = run_loop(role_client, model, kwargs, messages, context, SUBMIT_FINDINGS, self.trace,
                               tool_names=role.tools, max_steps=self.max_steps)
+        with self.lock, self.trace.acting_as(role.name):
             findings = result.output or Findings()
             checked = check_claims(findings.findings, "findings", context.records)
             claims = self.ledger.stamp(role.name, [(f"findings[{i}]", claim, c) for i, (claim, c) in
@@ -120,8 +130,8 @@ class Desk:
             gaps = [fill(text, f"gaps[{i}]", context.records) for i, text in enumerate(findings.gaps)]
             self.trace.write("analyst_end", status=result.status, steps=result.steps, error=result.error,
                              findings=len(checked), claims=claims)
-        self.log.append(f"{role.title} analyst ({result.status}, {result.steps} model calls, {len(checked)} findings): "
-                        + " ".join(args.task.split()))
+            self.log[line] = (f"{role.title} analyst ({result.status}, {result.steps} model calls, {len(checked)} "
+                              "findings): " + " ".join(args.task.split()))
         warnings = [f"{flag.where}: {flag.problem}" for _, _, flags in gaps for flag in flags]
         if result.output is None:
             status = "unavailable"

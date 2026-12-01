@@ -270,6 +270,9 @@ AGENT_MAX_STEPS = 30
 # Self-review (REFERENCE §7): the first pass always runs and looks for the critic's issue types; a further pass runs
 # only while the checker still flags the draft. At most this many passes, sharing the step guard above.
 AGENT_SELF_REVIEW_PASSES = 1
+# Tool calls of one model step, and Discover picks, run at most this many at once: three covers the coordinator asking
+# its three analysts in one step and Discover's three default picks. 1 runs everything one at a time, as before.
+AGENT_WORKERS = 3
 # Condition D's critic (REFERENCE §3): reviews of the report per run. After a review with a material objection the
 # coordinator revises the report and the critic reviews it again; it stops sooner once no material objection has a
 # feasible next action. A guard, not a target: more debate rounds can make results worse (Kaesberg et al. 2025).

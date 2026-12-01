@@ -243,7 +243,7 @@ Rule: add a technique when a **measured** problem calls for it, not because it's
 | Reflection / critic | **Yes** | Phase 4 |
 | Human-in-the-loop clarification | **Yes** | Discover asks about vague terms (Phase 5) |
 | Agent framework (LangGraph, CrewAI, AutoGen, OpenAI Agents SDK) | Not now | A plain loop is ~150 lines and easy to explain. Reconsider if pause/resume or complex branching becomes painful; then pydantic-ai is the first to try (it has an OpenRouter provider). |
-| Parallel analysts (asyncio) | Later | When latency annoys; easy once tools are pure functions |
+| Parallel analysts | **Done** (threads) | A step's calls to different tools, and Discover's picks, run at once (`config.AGENT_WORKERS`; 1 runs them one at a time as before). Threads, not asyncio: the tools and the OpenAI client are synchronous. Measured 15 Nov 2026 on two dev cases under C: the three overlapped analyst steps took 11.6 min against 13.0 min one after another, since the filings analyst was the slowest each time. Whole runs varied far more with the model's path (3.9–23 min) than with the setting, and pass results were the same. |
 | Streaming trace to the UI (SSE) | Later | Polling first |
 | Memory across runs ("what changed since last check", watchlist) | Later | Nice extension; reuse saved runs |
 | Model routing (cheap model for analysts, stronger for coordinator/critic) | Later | Worth an evaluation row if cost matters |

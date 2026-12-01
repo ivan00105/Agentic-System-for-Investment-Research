@@ -3,11 +3,15 @@
 The model picks a tool and fills in its arguments; the host runs it and records every step in the trace.
 The loop ends when the model calls the finish tool with valid arguments. Reaching the step guard asks the
 model once for its best answer and returns it marked "stopped_at_limit"; a cancelled run returns "stopped" before
-its next model call. Nothing here raises.
+its next model call. Nothing here raises. A step's calls to different tools run at once (config.AGENT_WORKERS), so
+analysts the coordinator asks together work in parallel.
 """
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Literal
+from functools import partial
+from typing import Callable, Literal
 
 from openai import OpenAIError
 from pydantic import BaseModel, ValidationError
@@ -128,12 +132,7 @@ def run_loop(client, model: str, request_kwargs: dict, messages: list[dict], con
                     return LoopResult("stopped_at_limit", None, steps,
                                       f"The revision returned text instead of calling {finish.name}.")
                 continue
-            output = None
-            for call in message.tool_calls:
-                if call.function.name == finish.name:
-                    output = _finish(call, finish, messages, trace, steps) or output
-                else:
-                    _run_tool(call, context, messages, trace, steps, seen, allowed)
+            output = _run_step(message.tool_calls, finish, context, messages, trace, steps, seen, allowed)
             if output is not None:
                 return LoopResult("finished", output, steps)
     except (OpenAIError, TimeoutError) as exc:
@@ -190,7 +189,49 @@ def _ask(client, model, request_kwargs, messages, tools, trace, step, **extra):
     return message
 
 
-def _run_tool(call, context, messages, trace, step, seen, allowed):
+def at_once(jobs: list[Callable], stop: threading.Event) -> list:
+    """Run the jobs at most config.AGENT_WORKERS at a time, in a pool made for them; their results, in order. A
+    Ctrl+C while waiting sets `stop`, so agent loops still running end at their next step instead of running on."""
+    with ThreadPoolExecutor(min(config.AGENT_WORKERS, len(jobs))) as pool:
+        futures = [pool.submit(job) for job in jobs]
+        try:
+            return [future.result() for future in futures]
+        except KeyboardInterrupt:
+            stop.set()
+            raise
+
+
+def _run_step(calls, finish, context, messages, trace, step, seen, allowed):
+    """Run one step's tool calls and answer each in the order the model asked; returns the valid finish output, if any.
+    Calls to the same tool run in order, as one group: a tool may keep state (an analyst's conversation) and a repeat
+    must see the call it repeats. With more than one group and worker, the groups run at once in a pool made for this
+    step, so the analysts' own steps get their own pools and can't starve each other."""
+    groups: dict[str, list[int]] = {}
+    for i, call in enumerate(calls):
+        if call.function.name != finish.name:
+            groups.setdefault(call.function.name, []).append(i)
+    done: dict[int, tuple] = {}
+    if config.AGENT_WORKERS > 1 and len(groups) > 1:
+        role = trace.agent  # a new thread has no role, and its events belong to the caller's
+
+        def run_group(indexes: list[int]) -> list[tuple[int, tuple]]:
+            with trace.acting_as(role):
+                return [(i, _result(calls[i], context, step, seen, allowed)) for i in indexes]
+
+        for results in at_once([partial(run_group, indexes) for indexes in groups.values()], context.stop):
+            done.update(results)
+    output = None
+    for i, call in enumerate(calls):
+        if call.function.name == finish.name:
+            output = _finish(call, finish, messages, trace, step) or output
+        else:  # with one worker or one group nothing ran above, so the call runs here, exactly as before
+            _record(call, *(done[i] if i in done else _result(call, context, step, seen, allowed)),
+                    context, messages, trace, step)
+    return output
+
+
+def _result(call, context, step, seen, allowed) -> tuple:
+    """Run one tool call, or say why it wasn't run: (arguments, result, the step it repeats)."""
     name, raw = call.function.name, call.function.arguments or "{}"
     repeat_of = None
     try:
@@ -214,12 +255,17 @@ def _run_tool(call, context, messages, trace, step, seen, allowed):
         else:
             result = registry.call(name, arguments, context, allowed)
             seen[key] = (step, result)
-    if len(raw) > config.AGENT_MAX_RESENT_ARGUMENT_CHARS:
-        result = result.model_copy(update={"warnings": [*result.warnings, _not_resent(messages, call.id, len(raw))]})
+    return arguments, result, repeat_of
+
+
+def _record(call, arguments, result, repeat_of, context, messages, trace, step):
+    if len(call.function.arguments or "") > config.AGENT_MAX_RESENT_ARGUMENT_CHARS:
+        result = result.model_copy(update={"warnings": [
+            *result.warnings, _not_resent(messages, call.id, len(call.function.arguments))]})
     messages.append({"role": "tool", "tool_call_id": call.id, "content": result.model_dump_json()})
     # `records` holds every record this call added in full (e.g. all daily prices behind a series ID), so a
     # saved run can be rechecked offline (evidence.py).
-    trace.write("tool_call", step=step, name=name, arguments=arguments, repeat_of=repeat_of,
+    trace.write("tool_call", step=step, name=call.function.name, arguments=arguments, repeat_of=repeat_of,
                 result=result.model_dump(mode="json"), records=trace.new_records(context.records))
 
 

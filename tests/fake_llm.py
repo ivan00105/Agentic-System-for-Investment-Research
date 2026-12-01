@@ -1,6 +1,7 @@
 """A scripted stand-in for the OpenAI client: no network, but real SDK response types."""
 import itertools
 import json
+import threading
 from types import SimpleNamespace
 
 from openai.types.chat import ChatCompletion
@@ -40,6 +41,7 @@ class FakeClient:
     def __init__(self, *script):
         self.script = list(script)
         self.requests: list[dict] = []
+        self.lock = threading.Lock()  # agents running at once may ask together
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
 
     def __enter__(self):
@@ -49,10 +51,23 @@ class FakeClient:
         pass
 
     def create(self, **kwargs):
-        self.requests.append({**kwargs, "messages": list(kwargs["messages"])})
-        if not self.script:
-            raise AssertionError("The scripted model ran out of answers.")
-        step = self.script.pop(0)
+        with self.lock:
+            self.requests.append({**kwargs, "messages": list(kwargs["messages"])})
+            if not self.script:
+                raise AssertionError("The scripted model ran out of answers.")
+            step = self.script.pop(0)
         if isinstance(step, Exception):
             raise step
         return step(kwargs["messages"]) if callable(step) else step
+
+
+class RoutedClient:
+    """A FakeClient per role, for agents that ask at the same time: `route` names the script a request belongs to
+    (e.g. by the tools it offers), so each role's answers stay in order whichever role asks first."""
+
+    def __init__(self, route, **scripts):
+        self.route, self.clients = route, {name: FakeClient(*script) for name, script in scripts.items()}
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
+
+    def create(self, **kwargs):
+        return self.clients[self.route(kwargs)].create(**kwargs)
