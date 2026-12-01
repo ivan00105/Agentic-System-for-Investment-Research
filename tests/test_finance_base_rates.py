@@ -1,6 +1,8 @@
 from decimal import Decimal
 
+from research_assistant.data import sec_facts
 from research_assistant.finance import base_rates, fundamentals
+from research_assistant.tools import get_base_rates
 from research_assistant.tools.get_base_rates import GetBaseRatesInput, run
 from sec_files import make_context
 
@@ -71,6 +73,19 @@ def test_52_53_week_years_pair_with_the_next_fiscal_year():
             _row("2022-01-02", "2022-12-31", 132)]
     changes = base_rates.next_year_changes(base_rates.observations("1", rows, []))
     assert [item["growth"] for item in changes] == [Decimal("0.1"), Decimal("0.2")]
+
+
+def test_two_filings_on_one_day_pick_the_same_value_in_either_order(tmp_path):
+    # SEC rows carry the accession as `accn`; the tool must hand it to first_reported.
+    def row(accn, value):
+        return {"start": "2022-01-01", "end": "2022-12-31", "filed": "2023-02-01", "accn": accn,
+                "form": "10-K", "val": str(value)}
+    for order in ([row("0001-23-000002", 120), row("0001-23-000001", 100)],
+                  [row("0001-23-000001", 100), row("0001-23-000002", 120)]):
+        payload = {"facts": {"us-gaap": {"Revenues": {"units": {"USD": order}}}}}
+        context = make_context(tmp_path)
+        rows = get_base_rates._rows(payload, sec_facts.CONCEPTS["revenue"], context.cutoff)
+        assert [r["value"] for r in base_rates.first_reported(rows)] == ["100"]
 
 
 def test_a_missing_year_is_not_bridged():
