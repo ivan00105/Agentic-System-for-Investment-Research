@@ -17,3 +17,10 @@ def split(question: str | None) -> tuple[str | None, str | None]:
     if not found:
         return question, None
     return (question[:found.start()] + question[found.end():]).strip(), found[1].strip() or None
+
+
+PRIOR_REPORT = '\n\n<prior_report>\n'
+
+
+def displayed_question(question: str | None) -> str | None:
+    return question.split(PRIOR_REPORT, 1)[0] if question else question

@@ -1,4 +1,6 @@
 import httpx
+
+from research_assistant import config
 from fake_llm import FakeClient, reply
 from fastapi.testclient import TestClient
 from openai import AuthenticationError
@@ -117,11 +119,12 @@ def test_failed_check_is_reported_not_raised(monkeypatch):
 
 def test_model_check_sends_one_tool_request_like_an_agent(monkeypatch):
     openrouter(monkeypatch)
-    client = scripted_model(monkeypatch, reply(tool_calls=[("confirm", {})]))
-    assert providers.run_check("openrouter") == {"ok": True, "message": "OpenRouter answered with fake-model and called the test tool."}
+    client = scripted_model(monkeypatch, reply(tool_calls=[("confirm", {})], provider="Test Host"))
+    assert providers.run_check("openrouter") == {"ok": True, "message": "OpenRouter answered with fake-model (served by Test Host) and called the test tool."}
     sent = client.requests[0]
     assert sent["model"] == "test/model" and sent["tools"] == [model_access.CHECK_TOOL]
-    assert sent["extra_body"]["provider"] == {"require_parameters": True, "allow_fallbacks": True}
+    assert sent["extra_body"]["provider"] == {"require_parameters": True, "allow_fallbacks": True,
+                                              "ignore": list(config.AGENT_IGNORED_HOSTS)}
 
 
 def test_model_check_fails_without_a_tool_call_or_with_a_rejected_key(monkeypatch):

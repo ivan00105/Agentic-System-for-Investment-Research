@@ -7,7 +7,7 @@ import { useLevel } from '../../level'
 import { Badge } from '../Badge'
 import { tone } from './labels'
 
-const COUNTS: [string, string][] = [['screened', 'Screened'], ['eligible', 'Passed the screen'], ['checked', 'Checked on the latest 10-K'], ['rejected', 'Rejected by the check'], ['researched', 'Researched'], ['returned', 'Returned']]
+const COUNTS: [string, string][] = [['screened', 'Screened'], ['eligible', 'Passed the screen'], ['ranked', 'Ranked'], ['checked', 'Checked on the latest 10-K'], ['rejected', 'Rejected by the check'], ['researched', 'Researched'], ['returned', 'Returned']]
 
 export function DiscoverQuestions({runId, questions, onAnswered}: {runId: string; questions: DiscoverQuestionSet; onAnswered: () => void}) {
   const {level} = useLevel()
@@ -70,40 +70,22 @@ const COMPARE_MAX = 4 // what a comparison takes (the question box's limit)
 export function DiscoverReport({result, onOpenRun, onCompare}: {result: DiscoverResult; onOpenRun: (id: string) => void; onCompare: (companies: CompanyMatch[]) => void}) {
   const picks = result.candidates.filter(c => c.outcome === 'picked')
   const unchecked = result.candidates.filter(c => c.outcome === 'not reached')
-  const others = result.candidates.filter(c => c.outcome !== 'picked'&& c.outcome !== 'not reached')
+  const others = result.candidates.filter(c => c.outcome !== 'picked' && c.outcome !== 'not reached')
   const comparable = picks.filter(c => c.tickers?.length).map(c => ({cik: c.cik, name: c.name ?? c.cik, tickers: c.tickers!, exchanges: []}))
-  const eligibleCount = result.counts.eligible ?? 0
+  const rankedCount = result.counts.ranked ?? result.candidates.length
   const checkedCount = result.counts.checked ?? 0
-  const uncheckedCount = Math.max(0, eligibleCount - checkedCount)
-  const targetPicks = result.counts.returned || picks.length || 3
-  const nextInLine = unchecked.slice(0, 5)  
+  const uncheckedCount = Math.max(0, rankedCount - checkedCount)
   return <div className="report-body">
     {result.spec && <section className="report-section"><div className="section-label">THE SCREEN</div><ul className="spec-lines">{result.spec.map((line, i) => <li key={i}>{line}</li>)}</ul></section>}
     {Object.keys(result.counts).length > 0 && <section className="report-section">
       <div className="screen-stats">{COUNTS.map(([key, label]) => <span key={key}><strong>{result.counts[key] ?? 0}</strong>{label}</span>)}</div>
-      {/* <-- ADDED: explain why only `checkedCount` of `eligibleCount` were checked + show next ranked names */}
-      {eligibleCount > 0 && <p className="muted">
-    The {eligibleCount} companies that passed the screen are ranked by the rule
-  in "The screen", then checked in that order until {targetPicks}{" "}
-  {targetPicks === 1 ? 'pick is' : 'picks are'} found
-  {uncheckedCount > 0
-    ? `, so the other ${uncheckedCount} are never checked`
-    : ''}.
-  {nextInLine.length > 0 && <>
-    {' '}Next in line (not checked): {nextInLine.map((c, i) =>
-      <span key={c.cik}>
-        {i > 0 ? ', ' : ''}
-        {c.name ?? c.cik}
-        {c.tickers?.[0] ? ` (${c.tickers[0]})` : ''}
-        {' '}(rank {c.rank})
-      </span>
-    )}.
-  </>}
-</p>}
+      {rankedCount > 0 && <p className="muted">Checked {checkedCount} of {rankedCount} ranked candidates.
+        {result.top_k != null && ` The shortlist contains ${picks.length} of ${result.top_k} requested picks.`}
+      </p>}
     </section>}
     <section className="report-section">
       <h2>Shortlist</h2>
-      {picks.length === 0 ? <p className="empty-inline">No candidate made the shortlist. The candidates below say why.</p> : <ol className="shortlist">{picks.map(c => <li key={c.cik}>
+      {picks.length === 0 ? <p className="empty-inline">The shortlist is empty.</p> : <ol className="shortlist">{picks.map(c => <li key={c.cik}>
         <div className="section-heading"><h3>{c.name ?? c.cik}</h3><span className="muted">screen rank {c.rank}</span></div>
         {c.answer && <p>{c.answer}</p>}
         <Warnings items={c.warnings} />
@@ -122,6 +104,12 @@ export function DiscoverReport({result, onOpenRun, onCompare}: {result: Discover
       <Checks lines={c.lines} />
       {c.run_id && <button className="text-button" onClick={() => onOpenRun(c.run_id!)}>Open its research run ↗</button>}
     </li>)}</ul></section>}
+    {uncheckedCount > 0 && <section className="report-section">
+      <details><summary>Ranked and unchecked ({uncheckedCount})</summary>
+        <ul>{unchecked.map(c => <li key={c.cik}>Rank {c.rank} · {c.name ?? c.cik}{c.tickers?.length ? ` (${c.tickers.join(', ')})` : ''}</li>)}</ul>
+        {unchecked.length < uncheckedCount && <p className="muted">This saved run lists {unchecked.length} of {uncheckedCount} unchecked candidates.</p>}
+      </details>
+    </section>}
     {result.notes?.length ? <section className="report-section"><h2>How the search ended</h2><ul>{result.notes.map((note, i) => <li key={i}>{note}</li>)}</ul></section> : null}
   </div>
 }
@@ -133,7 +121,7 @@ function Warnings({items}: {items?: string[]}) {
 
 function Checks({lines}: {lines: DiscoverResult['candidates'][number]['lines']}) {
   if (!lines.length) return null
-  return <details className="technical-details"><summary>Check on its latest 10-K and price ({lines.filter(l => l.state === 'pass').length} of {lines.length} passed)</summary>
+  return <details className="technical-details"><summary>Check on its latest 10-K and price ({lines.filter(l => l.state === 'pass').length} of {lines.filter(l => l.state !== 'warning').length} criteria passed)</summary>
     <ul className="check-lines">{lines.map((line, i) => <li key={i}><Badge tone={tone(line.state)}>{line.state}</Badge> {line.text}</li>)}</ul>
   </details>
 }

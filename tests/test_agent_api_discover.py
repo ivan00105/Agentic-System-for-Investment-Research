@@ -44,7 +44,7 @@ def test_cancelling_a_waiting_discover_stops_it_before_the_screen(web):
     web.model = FakeClient(SPEC)
     run_id = start(web, "Find large companies.", discover={"name": "sp500_tech"})
     waiting(web, run_id)
-    assert web.post(f"/api/agent-runs/{run_id}/cancel", json={}).json()["status"] == "stopping"
+    assert web.post(f"/api/agent-runs/{run_id}/cancel", json={}).json()["status"] in ("stopping", "stopped")
     run = wait(web, run_id)
     assert run["status"] == "stopped"
     report = web.get(f"/api/agent-runs/{run_id}/report").json()
@@ -167,3 +167,14 @@ def test_the_pages_count_sets_how_many_to_return(web):
     events = [json.loads(line) for line in (web.traces / f"{run_id}.jsonl").read_text(encoding="utf-8").splitlines()]
     [spec] = [e for e in events if e["kind"] == "screen_spec"]
     assert (spec["top_k"], spec["spec"]["top_k"]) == (7, 7)
+
+
+def test_shutdown_releases_a_waiting_run_and_waits_for_its_trace(web):
+    web.model = FakeClient(SPEC)
+    run_id = start(web, "Find large companies.", discover={"tickers": ["AAPL"]})
+    waiting(web, run_id)
+    runs = web.app.state.agent_runs
+    runs.stop_all()
+    assert runs.waiting == runs.workers == runs.active == {}
+    assert web.get(f"/api/agent-runs/{run_id}/report").json()["status"] == "stopped"
+    assert web.post("/api/agent-runs", json={"question": "Who is Apple?"}).status_code == 503

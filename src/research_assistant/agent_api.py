@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel, Field, StringConstraints, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
 from . import cli, config
 from .agents import discover, preferences, saved
@@ -36,8 +36,15 @@ class Universe(BaseModel):
         return self
 
 
-class StartRun(BaseModel):
+class Question(BaseModel):
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class FollowUp(Question):
+    model_config = ConfigDict(extra="forbid")
+
+
+class StartRun(Question):
     # Empty: config.WEB_RESEARCH_CONDITION, or config.WEB_DISCOVER_CONDITION for Discover.
     condition: Literal["B", "C", "D"] | None = None
     cutoff: date | None = None  # research as of the end of this day (UTC), as the CLI's --cutoff
@@ -91,16 +98,26 @@ class AgentRuns:
         self.folder = folder
         self.active: dict[str, threading.Event] = {}
         self.waiting: dict[str, Pending] = {}
+        self.workers: dict[str, threading.Thread] = {}
+        self.closing = False
         self.lock = threading.Lock()
 
     def start(self, question: str, condition: str, settings, cutoff: datetime | None = None,
               universe: universes.Universe | None = None, edit_spec: bool = False, top_k: int | None = None,
               parent_run_id: str | None = None) -> str:
         trace, stop = Trace.new(self.folder, parent_run_id=parent_run_id), threading.Event()
+        worker = threading.Thread(target=self._run, args=(question, condition, settings, trace, stop, cutoff, universe,
+                                                          edit_spec, top_k), daemon=True)
         with self.lock:
+            if self.closing:
+                raise DomainError("The server is shutting down.", "shutting_down", 503)
             self.active[trace.run_id] = stop
-        threading.Thread(target=self._run, args=(question, condition, settings, trace, stop, cutoff, universe,
-                                                 edit_spec, top_k), daemon=True).start()
+            self.workers[trace.run_id] = worker
+            try:
+                worker.start()
+            except Exception:
+                del self.active[trace.run_id], self.workers[trace.run_id]
+                raise
         return trace.run_id
 
     def _run(self, question: str, condition: str, settings, trace: Trace, stop: threading.Event,
@@ -122,15 +139,15 @@ class AgentRuns:
             trace.write("run_end", status="failed", error=f"{type(exc).__name__}: {exc}", totals=dict(trace.totals))
         finally:
             with self.lock:
-                del self.active[trace.run_id]
+                del self.active[trace.run_id], self.workers[trace.run_id]
                 self.waiting.pop(trace.run_id, None)
 
     def answer(self, run_id: str, answers: dict[str, str], spec: ScreenSpec | None = None) -> bool:
         with self.lock:
             pending = self.waiting.pop(run_id, None)
-        if pending:
-            pending.answers, pending.spec = answers, spec
-            pending.ready.set()
+            if pending:
+                pending.answers, pending.spec = answers, spec
+                pending.ready.set()
         return pending is not None
 
     def cancel(self, run_id: str) -> bool:
@@ -138,13 +155,21 @@ class AgentRuns:
             stop = self.active.get(run_id)
             if stop:
                 stop.set()
-                self.waiting.pop(run_id, None)
+                if pending := self.waiting.pop(run_id, None):
+                    pending.ready.set()
         return stop is not None
 
     def stop_all(self):
         with self.lock:
+            self.closing = True
             for stop in self.active.values():
                 stop.set()
+            for pending in self.waiting.values():
+                pending.ready.set()
+            self.waiting.clear()
+            workers = list(self.workers.values())
+        for worker in workers:
+            worker.join()
 
     def path(self, run_id: str) -> Path:
         return self.folder / f"{run_id}.jsonl"
@@ -190,14 +215,12 @@ class Waiter:
 
     def _wait(self) -> bool:
         with self.runs.lock:
-            if not self.pending.ready.is_set() and not self.stop.is_set():
-                self.runs.waiting[self.run_id] = self.pending
-        while not self.pending.ready.wait(0.2):
-            if self.stop.is_set():  # cancelled: proposals stand as assumed and the run stops before the screen
-                with self.runs.lock:
-                    self.runs.waiting.pop(self.run_id, None)
+            if self.stop.is_set():
                 return False
-        return True
+            if not self.pending.ready.is_set():
+                self.runs.waiting[self.run_id] = self.pending
+        self.pending.ready.wait()
+        return not self.stop.is_set()
 
     def ask(self, term) -> str | None:
         return self.pending.answers.get(term.term) if self._wait() else None  # None if unanswered: assumed
@@ -226,20 +249,21 @@ def runs(request: Request) -> AgentRuns:
     return request.app.state.agent_runs
 
 
-@router.post("", status_code=202)
-def start(body: StartRun, request: Request):
-    settings = effective_model_settings(
-        runs(request).folder.parent,
-        default_source=body.model_source,
-        model=body.model,
-        agent_models=body.agent_models,
-    )
+def _model_settings(agent_runs: AgentRuns, **overrides):
+    settings = effective_model_settings(agent_runs.folder.parent, **overrides)
     if not settings.configured:  # degrade, never crash: say what to set
         raise DomainError(settings.error or "Model access is not configured: set OPENROUTER_API_KEY + OPENROUTER_MODEL, "
                           "OPENAI_API_KEY + OPENAI_MODEL, or RESEARCH_MODEL_PROVIDER, RESEARCH_MODEL and the provider's "
                           "API key in .env (see .env.example).",
                           "model_not_configured", 409)
-    settings = replace(settings, client_factory=cli.model_client)
+    return replace(settings, client_factory=cli.model_client)
+
+
+@router.post("", status_code=202)
+def start(body: StartRun, request: Request):
+    agent_runs = runs(request)
+    settings = _model_settings(agent_runs, default_source=body.model_source, model=body.model,
+                               agent_models=body.agent_models)
     if body.discover and body.cutoff:  # REFERENCE §4 rule 9
         raise DomainError("Discover runs on current data only, so it takes no cutoff.", "discover_cutoff", 422)
     declared = None
@@ -253,9 +277,33 @@ def start(body: StartRun, request: Request):
     condition = body.condition or (config.WEB_DISCOVER_CONDITION if declared else config.WEB_RESEARCH_CONDITION)
     cutoff = datetime.combine(body.cutoff, time.max, timezone.utc) if body.cutoff else None
     question = preferences.attach(body.question, body.preferences)
-    return runs(request).view(runs(request).start(question, condition, settings, cutoff, declared,
-                                                  body.edit_spec and declared is not None, body.top_k,
-                                                  body.parent_run_id))
+    return agent_runs.view(agent_runs.start(question, condition, settings, cutoff, declared,
+                                            body.edit_spec and declared is not None, body.top_k, body.parent_run_id))
+
+
+@router.post("/{run_id}/follow-up", status_code=202)
+def follow_up(run_id: str, body: FollowUp, request: Request):
+    agent_runs = runs(request)
+    parent = agent_runs.view(run_id)
+    condition = next((key for key, label in cli.LABELS.items() if label == parent.get("condition")), None)
+    if parent["status"] != "finished" or condition is None or not parent.get("cutoff"):
+        raise DomainError("Follow-ups need a finished research report with a recorded evidence cutoff.",
+                          "no_follow_up", 409)
+    try:
+        cutoff = datetime.fromisoformat(parent["cutoff"])
+        if cutoff.tzinfo is None:
+            raise ValueError("Cutoff lacks a time zone")
+    except ValueError:
+        raise DomainError("This report has no valid evidence cutoff with a time zone.", "no_follow_up", 409) from None
+    try:
+        report = saved.report(agent_runs.path(run_id))
+    except FileNotFoundError:
+        raise DomainError("No saved agent run has that ID.", "not_found", 404) from None
+    if not report or not report["sections"]:
+        raise DomainError("This run has no checked report to follow up on.", "no_follow_up", 409)
+    question = saved.follow_up_brief(body.question, parent, report)
+    settings = _model_settings(agent_runs)
+    return agent_runs.view(agent_runs.start(question, condition, settings, cutoff, parent_run_id=run_id))
 
 
 @router.get("")
@@ -325,7 +373,7 @@ def record(run_id: str, record_id: str, request: Request):
 @router.get("/{run_id}/report")
 def report(run_id: str, request: Request):
     view = runs(request).view(run_id)
-    if view["status"] in ("running", "stopping", "incomplete"):
+    if view["status"] in ("running", "stopping", "waiting", "incomplete"):
         raise DomainError("This run has no report yet: it is still running, or it stopped without writing one.",
                           "no_report", 409)
     return {**view, **saved.report(runs(request).path(run_id))}

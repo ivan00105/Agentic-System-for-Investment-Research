@@ -139,7 +139,7 @@ def test_the_research_limit_returns_fewer_and_says_why(tmp_path, declared):
                         ERROR, replacements=0)
     assert result.counts["researched"] == 1 and result.counts["returned"] == 0
     assert any(n.startswith("Stopped at the research limit: 1 research runs") for n in result.notes)
-    assert "No candidate passed." in result.markdown
+    assert "The shortlist is empty." in result.markdown
 
 
 def test_an_answer_revises_the_spec_and_unasked_terms_stay_assumed(tmp_path, declared):
@@ -155,7 +155,7 @@ def test_an_answer_revises_the_spec_and_unasked_terms_stay_assumed(tmp_path, dec
     assert "- cheap: P/E below 15" in client.requests[1]["messages"][-1]["content"]
     assert [e["answer"] for e in events if e["kind"] == "clarify"] == ["P/E below 15", None]
     assert result.counts["eligible"] == 0 and result.counts["returned"] == 0
-    assert any(n.startswith("Every ranked candidate was checked: 0 of the 3") for n in result.notes)
+    assert any(n.startswith("Every ranked candidate was checked. The shortlist contains 0 of the 3") for n in result.notes)
     assert '"large" read as: revenue of at least $10 billion (assumed: not confirmed by the user)' in result.markdown
 
 
@@ -233,6 +233,7 @@ def test_a_rank_value_far_from_its_frame_value_is_flagged_not_rejected(tmp_path)
     candidate = discover.Candidate(1, "0000000001", "Medline", [], {"net_income": "1157000000000"}, verdict)
     discover._flag_rank_drift(candidate, "net_income")
     assert "latest 10-K gives 1200000000" in verdict.lines[-1].text and verdict.state == "pass"
+    assert verdict.lines[-1].state == "warning" and "exceeds 25% of the frame value" in verdict.lines[-1].text
 
 
 def test_the_bundled_universe_is_declared_with_its_source():

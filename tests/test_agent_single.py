@@ -71,7 +71,7 @@ def test_plan_loop_check_and_one_self_review_give_a_cited_report(tmp_path):
     assert first_bull == f"{bull.id} v1" and bull.version == 2 and summary.version == 1
     assert events[-1]["claims"][bull.id][0]["text"] == "Margins above 30% leave room."
     assert [e["claims"]["revised"] for e in events if e["kind"] == "check"] == [[], [f"{bull.id} v2"]]
-    assert result.plan.startswith("1. find_company") and "- Model: fake-model (served by Baidu)" in result.markdown
+    assert result.plan.startswith("1. find_company") and "- Model reply: single_agent · fake-model · host Baidu" in result.markdown
     assert "- Apple's operating margin was 32.0% in the fiscal year ended 2025-09-27. [1]" in result.markdown
     assert "- Revenue was $416.2 billion. [2]" in result.markdown
     assert "## Bull case (cited)" in result.markdown and "## Bear case (none found)" in result.markdown

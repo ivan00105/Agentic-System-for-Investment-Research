@@ -99,7 +99,8 @@ def _text(event: dict, seen: Seen) -> str | None:
     if kind == "research_start":
         return f"researching candidate {event['rank']} {event['name']}"
     if kind == "research_end":
-        return f"research of candidate {event['rank']} {event['status']} (trace {event['trace']})"
+        message = f"research of candidate {event['rank']} {event['status']}"
+        return message + (f" (trace {event['trace']})" if event.get("trace") else "")
     if kind == "injected":
         return f"injected {event['defect']}: {event['change']}"
     if kind in ("self_review", "stopped_at_limit", "cancelled", "error"):

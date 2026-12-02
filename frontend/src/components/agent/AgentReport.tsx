@@ -1,7 +1,7 @@
 // An agent run's checked report, answer first: the answer and takeaways, key numbers and charts, the cases for and
 // against, risks, what the review changed, then limitations and sources folded away.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { outlookApi, stamp } from '../../api'
+import { outlookApi } from '../../api'
 import type { AgentReport as Report, OutlookRecord } from '../../api'
 import { Badge } from '../Badge'
 import { RecordPanel } from '../EvidencePanel'
@@ -160,7 +160,6 @@ export function AgentReport({runId, report}: {runId: string; report: Report}) {
     {report.sources.length > 0 && <section className="report-section"><h2>Sources <span className="muted">{report.sources.length}</span></h2><SourcesList sources={report.sources} onOpen={open} /></section>}
     <section className="report-section"><details className="technical-details" open={level === 'professional'}><summary>Run details</summary>
       {totals && <p>{totals.model_calls} model calls · {totals.tool_calls} tool calls · {totals.total_tokens.toLocaleString('en-US')} tokens{totals.cached_tokens != null && ` (${totals.cached_tokens.toLocaleString('en-US')} cached)`}{totals.cost != null && ` · $${totals.cost.toFixed(2)}`}</p>}
-      <p>{report.model && `Model ${report.model}`}{report.cutoff && ` · evidence cutoff ${stamp(report.cutoff)}`}</p>
       <p className="mono">Run ID: {runId}</p>
     </details></section>
   </div><RecordPanel runId={runId} trail={trail} onOpen={id => setTrail(t => [...t, id])} onBack={() => setTrail(t => t.slice(0, -1))} onClose={close} /></div>

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
+import { mockRun, RUN, summary } from './agent-fixtures'
 
 test('the agent page opens on an empty question box whose helpers only fill the text', async ({page}) => {
   await page.goto('/')
@@ -33,4 +34,29 @@ test('baseline A has no page: the menu has three items and its old links open Re
   await page.goto('/?view=history')
   await expect(page.getByRole('heading', {name: 'Agent runs'})).toBeVisible()
   await expect(page.getByRole('heading', {name: 'Saved investigations'})).toHaveCount(0)
+})
+
+
+test('a follow-up starts explicitly and opens a new run linked to the original', async ({page}) => {
+  const childId = '20261105-090100-abc123'
+  const question = 'What if its operating margin falls?'
+  await mockRun(page, {})
+  await page.route(`**/api/agent-runs/${childId}`, route => route.fulfill({json: {
+    ...summary, run_id: childId, kind: 'follow-up', parent_run_id: RUN, question, status: 'running', progress: [],
+  }}))
+  const sent: unknown[] = []
+  await page.route(`**/api/agent-runs/${RUN}/follow-up`, route => {
+    sent.push(route.request().postDataJSON())
+    return route.fulfill({status: 202, json: {run_id: childId, status: 'running'}})
+  })
+  await page.goto(`/?view=research&agent=${RUN}`)
+  await page.getByText('Ask a follow-up', {exact: true}).click()
+  await expect(page.getByText(/same evidence cutoff of 5 Nov 2026/)).toBeVisible()
+  await page.getByLabel('Follow-up question').fill(question)
+  expect(sent).toEqual([])
+  await page.getByRole('button', {name: 'Run follow-up'}).click()
+  await expect(page.getByRole('heading', {name: question})).toBeVisible()
+  expect(sent).toEqual([{question}])
+  await page.getByRole('button', {name: 'Open the original report'}).click()
+  await expect(page.getByRole('heading', {name: summary.question})).toBeVisible()
 })

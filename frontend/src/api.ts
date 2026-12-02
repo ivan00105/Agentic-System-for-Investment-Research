@@ -1,7 +1,7 @@
 export type View = 'research' | 'history' | 'setup'
 // /api/config: the configured model, its sources and each mode's set-up, which Advanced options show as the defaults.
 export interface ModelSource { id: string; label: string; provider: string; model: string; configured: boolean }
-export interface Config { model: string | null; model_configured: boolean; agents: {research: Condition; find: Condition}; default_model_source?: string | null; default_agent_models?: Record<string, string>; model_sources?: ModelSource[] }
+export interface Config { model: string | null; model_configured: boolean; agents: {research: Condition; find: Condition}; default_model_source?: string | null; default_agent_models?: Record<string, string>; model_sources?: ModelSource[]; route_warnings?: string[] }
 
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message) }
@@ -24,7 +24,7 @@ export const stamp = (value: string) => new Intl.DateTimeFormat('en-GB', {dateSt
 export type Condition = 'B' | 'C' | 'D'
 export interface AgentTotals { model_calls: number; tool_calls: number; total_tokens: number; cached_tokens: number | null; cost: number | null }
 // title: the user's label, a pick's company, else the question. children: the runs it started (picks, a comparison).
-export interface AgentRunSummary { run_id: string; status: string; title?: string | null; label?: string | null; kind?: 'pick' | 'comparison' | null; parent_run_id?: string | null; archived?: boolean; children?: AgentRunSummary[]; question?: string | null; preferences?: string | null; condition?: string | null; cutoff?: string | null; model?: string | null; started_at?: string | null; ended_at?: string | null; totals?: AgentTotals | null }
+export interface AgentRunSummary { run_id: string; status: string; title?: string | null; label?: string | null; kind?: 'pick' | 'comparison' | 'follow-up' | null; parent_run_id?: string | null; archived?: boolean; children?: AgentRunSummary[]; question?: string | null; preferences?: string | null; condition?: string | null; cutoff?: string | null; model?: string | null; started_at?: string | null; ended_at?: string | null; totals?: AgentTotals | null; route_warnings?: string[] }
 // A model step is one line ("Step 4 · 10 calculations · all OK"); its tool calls fold under it as `details`.
 export interface ProgressDetail { seq: number | null; text: string; status: string | null }
 export interface ProgressLine { seq: number | null; at: string | null; kind?: string | null; role?: string | null; text: string; step?: number | null; details?: ProgressDetail[] }
@@ -41,9 +41,10 @@ export interface KeyNumber { id: string; company: string | null; metric: string;
 export interface ChartPoint { end: string; value: number; label: string; ids: string[] }
 export interface CompanyChart { cik: string; company: string; revenue: ChartPoint[]; margin: {label: string | null; points: ChartPoint[]}; price: {id: string; ticker: string | null; source: string | null; points: [string, number][]} | null }
 export interface DiscoverCandidate { rank: number; cik: string; name: string | null; tickers?: string[]; outcome: string; verdict: string | null; run_id: string | null; lines: {state: string; text: string; ids: string[]}[]; answer: string | null; citations?: string[]; warnings?: string[]; run_status?: string | null }
-export interface DiscoverResult { spec: string[] | null; counts: Record<string, number>; candidates: DiscoverCandidate[]; notes?: string[] }
+export interface DiscoverResult { spec: string[] | null; counts: Record<string, number>; candidates: DiscoverCandidate[]; top_k?: number | null; notes?: string[] }
 export interface RawFigure { id: string; kind: 'fact' | 'calc'; cik: string | null; company: string | null; label: string; period: string; value: string | null; unit: string | null; shown: string; start: string | null; end: string | null; formula: string | null; inputs: Record<string, string>; tag: string | null; form: string | null; accession: string | null; filed: string | null; url: string | null; notes: string[]; reason: string | null }
-export interface AgentReport extends AgentRunSummary { status_label: string; error: string | null; sections: AgentSection[]; limitations: string[]; flags: string[]; objections: AgentObjection[]; sources: AgentSource[]; figures?: {table: KeyNumber[]; charts: CompanyChart[]} | null; raw?: RawFigure[]; outlook?: OutlookRecord[]; discover?: DiscoverResult | null; markdown: string }
+export interface ModelReply {role: string | null; model: string; host: string | null; calls: number}
+export interface AgentReport extends AgentRunSummary { status_label: string; error: string | null; sections: AgentSection[]; limitations: string[]; flags: string[]; objections: AgentObjection[]; sources: AgentSource[]; figures?: {table: KeyNumber[]; charts: CompanyChart[]} | null; raw?: RawFigure[]; outlook?: OutlookRecord[]; discover?: DiscoverResult | null; models?: ModelReply[]; markdown: string }
 export interface AgentRecord { id: string; kind: string | null; group: string; title: string; excerpt: string; available_at: string | null; url: string | null; rows: {label: string; value: string}[]; links: {id: string; label: string}[] }
 export interface StartAgentRun { question: string; condition?: Condition; cutoff?: string; discover?: {name: string} | {tickers: string[]}; top_k?: number; model?: string; model_source?: string; agent_models?: Record<string, string>; edit_spec?: boolean; preferences?: string; parent_run_id?: string }
 export interface CompanyMatch { cik: string; name: string; tickers: string[]; exchanges: string[] }
@@ -56,6 +57,7 @@ export const agentApi = {
   update: (id: string, change: {label?: string | null; archived?: boolean}) => request<AgentRunSummary>(run(id), {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(change)}),
   remove: (id: string, children: boolean) => request<{deleted: string[]}>(`${run(id)}?children=${children}`, {method: 'DELETE'}),
   get: (id: string) => request<AgentProgress>(run(id)),
+  followUp: (id: string, question: string) => request<AgentRunSummary>(`${run(id)}/follow-up`, post({question})),
   cancel: (id: string) => request<AgentRunSummary>(`${run(id)}/cancel`, post({})),
   answer: (id: string, answers: Record<string, string>, spec?: unknown) => request<AgentRunSummary>(`${run(id)}/answers`, post({answers, ...(spec !== undefined && {spec})})),
   report: (id: string) => request<AgentReport>(`${run(id)}/report`),

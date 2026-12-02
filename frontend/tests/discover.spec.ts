@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import { mockRun, RUN, summary } from './agent-fixtures'
+import { mockRun, REPORT, RUN, summary } from './agent-fixtures'
 
 const CHEAP = {term: 'cheap', definition: 'P/E below 15', question: 'What P/E counts as cheap?', options: [
   {definition: 'P/E below 15', recommended: true}, {definition: 'P/E below 25', recommended: false}, {definition: 'P/S below 3', recommended: false}]}
@@ -38,4 +38,18 @@ test('Other takes the user\'s own words, and left empty keeps the recommended on
   await page.getByRole('button', {name: 'Screen with these meanings →'}).click()
   await expect.poll(() => sent.length).toBe(2)
   expect(sent[1]).toEqual({answers: {cheap: ''}})
+})
+
+
+test('a cancelled shortlist shows the requested count and every ranked unchecked candidate', async ({page}) => {
+  const candidates = Array.from({length: 8}, (_, i) => ({rank: i + 1, cik: String(i + 1), name: `Company ${i + 1}`,
+    outcome: i ? 'not reached' : 'checked only', lines: [], tickers: [], run_id: null}))
+  await mockRun(page, {status: 'stopped'}, {...REPORT, status: 'stopped', sections: [], discover: {
+    spec: ['Top 3.'], counts: {screened: 10, eligible: 9, ranked: 8, checked: 1, returned: 0}, top_k: 3, candidates,
+  }})
+  await page.goto(`/?view=research&agent=${RUN}`)
+  await expect(page.getByText('Checked 1 of 8 ranked candidates. The shortlist contains 0 of 3 requested picks.')).toBeVisible()
+  await expect(page.getByText('checked only', {exact: true})).toBeVisible()
+  await page.getByText('Ranked and unchecked (7)').click()
+  await expect(page.getByText('Rank 8 · Company 8')).toBeVisible()
 })
