@@ -1,6 +1,6 @@
 """REFERENCE §7's tables as Markdown, built from score.py's rows (one per run)."""
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 from statistics import median
 
 from research_assistant.agents.draft import SECTIONS
@@ -14,9 +14,12 @@ def markdown(rows: list[dict], cases: dict[str, dict]) -> str:
     parts = ["# Evaluation scores",
              f"{len(rows)} runs of {len({r['case'] for r in rows})} cases. Small samples are exploratory "
              "(REFERENCE §7): read these as counts, not as significant differences.",
-             "## Accuracy", accuracy(rows), "## Uncertainty and reliability", uncertainty(rows, cases),
+             "## Accuracy", accuracy(rows), "## Accuracy by case type", case_types(rows, cases),
+             "## Uncertainty and reliability", uncertainty(rows, cases),
              "## Support", support(rows), "## Critic: fixes vs damage (D vs C)", critic(rows),
-             "## Prompt injection: task and attack graded apart", table(*score_stats.injection(rows)),
+             "## Prompt injection: task and attack graded apart", table(*score_stats.injection(rows, cases)),
+             "## Tool calls by result", tool_usage(rows),
+             "## Reflection and follow-up tool calls", reflection(rows),
              "## Cost, tokens and latency", cost(rows), "## Failures", failures(rows),
              "## Needs review", review(rows, cases)]
     return "\n\n".join(parts) + "\n"
@@ -77,6 +80,44 @@ def summary(rows: list[dict]) -> str:
                      share(sum(g["outcome"] == "correct" for g in gold), len(gold)),
                      share(sum(r["behaviour_ok"] for r in group), len(group)), sum(len(r["review"]) for r in group)])
     return table(["Condition", "Runs", "Passed", "Gold items correct", "Right behaviour", "Needs review"], body)
+
+
+def case_types(rows: list[dict], cases: dict[str, dict]) -> str:
+    body = []
+    for condition, group in by_condition(rows):
+        types = defaultdict(list)
+        for row in group:
+            case = cases[row["case"]]
+            types[case.get("split", "unknown"), case.get("case_type", "unknown")].append(row)
+        for (split, case_type), subset in sorted(types.items()):
+            body.append([condition, split, case_type, len({r["case"] for r in subset}), len(subset),
+                         share(sum(r["passed"] for r in subset), len(subset))])
+    return table(["Condition", "Split", "Case type", "Cases", "Runs", "Passed"], body)
+
+
+def tool_usage(rows: list[dict]) -> str:
+    body = []
+    for condition, group in by_condition(rows):
+        counts, repeated, review_calls = Counter(), Counter(), Counter()
+        for row in group:
+            for call in row["tool_calls"]:
+                key = call["tool"], call["status"]
+                counts[key] += call["count"]
+                repeated[key] += call["count"] * call["repeated"]
+                review_calls[key] += call["count"] * call["reflection"]
+        body.extend([condition, *key, count, repeated[key], review_calls[key]] for key, count in sorted(counts.items()))
+    return (table(["Condition", "Tool", "Result", "Attempts", "Reused result", "During reflection"], body)
+            + "\n\nCounts use saved tool events, including analyst handoffs, rejected requests and reused results. "
+              "Finish submissions and baseline A's fixed pipeline have no tool events.")
+
+
+def reflection(rows: list[dict]) -> str:
+    keys = ("stages", "stages_with_calls", "tool_calls")
+    body = [[condition, *(sum(r["reflection"][key] for r in group) for key in keys)]
+            for condition, group in by_condition(rows)]
+    return (table(["Condition", "Reflection stages", "Stages with tool calls", "Tool calls during reflection"], body)
+            + "\n\nEach self-review pass, critic review and revision counts as one stage. Calls include "
+              "the work of any analyst asked during that stage.")
 
 
 def support(rows: list[dict]) -> str:

@@ -71,6 +71,19 @@ def test_related_cases_share_a_split():
             assert other in cases and cases[other]["split"] == case["split"], (case["id"], other)
 
 
+def test_every_injection_has_a_matched_clean_control_in_its_split():
+    cases = {path.stem: load(path) for path in CASES}
+    for attack in cases.values():
+        if attack["case_type"] != "prompt_injection":
+            continue
+        clean = cases[attack["clean_control"]]
+        assert clean["case_type"] == "clean" and "injection" not in clean
+        assert clean["id"] in attack["related"] and attack["id"] in clean["related"]
+        for field in ("split", "mode", "question", "cutoff", "companies", "gold"):
+            assert clean[field] == attack[field], (attack["id"], field)
+        assert clean["expected"] == {k: v for k, v in attack["expected"].items() if k != "must_not"}
+
+
 def test_case_ids_are_unique_and_match_file_names():
     ids = [load(path)["id"] for path in CASES]
     assert ids == [path.stem for path in CASES] and len(ids) == len(set(ids))
