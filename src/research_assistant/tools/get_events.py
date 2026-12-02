@@ -76,20 +76,17 @@ def run(args: GetEventsInput, context: ToolContext) -> ToolResult:
 
     ids = list(dict.fromkeys([event.id for event in upcoming_events]))
     ids.extend([i for i in live_ids if i not in ids])
-    ids.extend([
-        record_id for record_id, record in context.records.items()
+    market_view_ids = [
+        record_id for record_id, record in context.records.copy().items()
         if record.get("kind") == "calc" and record.get("ticker") == ticker
         and record.get("formula") in ("typical_results_day_move", "option_implied_range")
-    ])
+    ]
+    ids.extend(market_view_ids)
     return ToolResult(
         status="ok" if upcoming_events or live_ids else "partial",
         data={"ticker": ticker,
               "events": [event.model_dump(mode="json") for event in upcoming_events],
-              "market_view_record_ids": [
-                  record_id for record_id, record in context.records.items()
-                  if record.get("kind") == "calc" and record.get("ticker") == ticker
-                  and record.get("formula") in ("typical_results_day_move", "option_implied_range")
-              ]},
+              "market_view_record_ids": market_view_ids},
         ids=ids,
         source="host event records",
         warnings=warnings,
@@ -151,7 +148,7 @@ def _add_typical_results_move(ticker: str, earnings_dates: list[date], context: 
 
 def _cik(ticker: str, context: ToolContext) -> str | None:
     """From a company record find_company froze, else SEC's ticker list."""
-    found = next((r.get("cik") for r in context.records.values()
+    found = next((r.get("cik") for r in context.records.copy().values()
                   if r.get("kind") == "company" and ticker in (r.get("tickers") or [])), None)
     if found:
         return found
