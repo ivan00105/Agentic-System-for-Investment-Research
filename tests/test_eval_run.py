@@ -172,6 +172,48 @@ def test_conditions_must_be_named_and_cases_must_exist(tmp_path, capsys):
         run_eval.main(["--conditions", "B", "--cases", "dev-nope", "--case-dir", str(cases(tmp_path, CASE))])
 
 
+def test_explicit_cases_cannot_cross_splits():
+    held = CASE | {"id": "held-example", "split": "held_out"}
+    choices = {CASE["id"]: CASE, held["id"]: held}
+    with pytest.raises(SystemExit, match="outside --split dev"):
+        run_eval.pick(choices, held["id"], "dev")
+    assert run_eval.pick(choices, held["id"], "held_out") == [held]
+
+
+def test_manifest_cannot_resume_with_another_split(tmp_path, pinned):
+    held = CASE | {"id": "held-example", "split": "held_out"}
+    folder = cases(tmp_path, CASE, held)
+    assert run_eval.check_manifest(tmp_path, run_eval.manifest(None, [CASE], folder)) is None
+    refused = run_eval.check_manifest(tmp_path, run_eval.manifest(None, [held], folder))
+    assert "split: dev then, held_out now" in refused
+
+
+def test_manifest_records_effective_routes_and_refuses_provider_changes(tmp_path, monkeypatch, pinned):
+    from research_assistant.model_access import ModelSettings
+
+    monkeypatch.setenv("PRICE_PROVIDERS", " YFINANCE, ignored, TIINGO ")
+    monkeypatch.setenv("TIINGO_API_KEY", "secret-price-fixture")
+    monkeypatch.setenv("OPENAI_MODEL", "analyst-model")
+    monkeypatch.setenv("OPENAI_API_KEY", "secret-model-fixture")
+    settings = ModelSettings("openrouter", "Test", "lead-model", "fixture-key", "https://example.invalid")
+    settings = settings.with_routes({"fundamentals": "openai"})
+    folder = cases(tmp_path, CASE)
+    manifest = run_eval.manifest(settings, [CASE], folder)
+    assert manifest["data_routes"]["prices"] == [
+        {"provider": "yfinance", "configured": True}, {"provider": "tiingo", "configured": True}]
+    assert manifest["model_routes"]["fundamentals"]["model"] == "analyst-model"
+    assert manifest["model_routes"]["coordinator"]["model"] == "lead-model"
+    assert "secret-" not in json.dumps(manifest) and "fixture-key" not in json.dumps(manifest)
+
+    assert run_eval.check_manifest(tmp_path, manifest) is None
+    monkeypatch.setenv("OPENAI_MODEL", "different-model")
+    monkeypatch.delenv("TIINGO_API_KEY")
+    changed = run_eval.manifest(settings, [CASE], folder)
+    refused = run_eval.check_manifest(tmp_path, changed)
+    assert "model_routes: fundamentals changed" in refused
+    assert "data_routes: prices changed" in refused
+
+
 def test_an_eval_run_has_a_historical_cutoff_so_screen_refuses(tmp_path, monkeypatch):
     client = FakeClient(reply("1. screen"), reply(tool_calls=[("screen", {"universe": ["AAPL"], "rank_by": "revenue",
                                                                           "year": 2024})]),
@@ -203,6 +245,10 @@ def pinned(tmp_path, monkeypatch):
      "prompts: coordinator.md changed"),
     (lambda mp, tmp, prompts: mp.setattr(config, "AGENT_MAX_STEPS", 5), "config: AGENT_MAX_STEPS changed"),
     (lambda mp, tmp, prompts: mp.setattr(config, "AGENT_SEED", 7), "config: AGENT_SEED changed"),
+    (lambda mp, tmp, prompts: mp.setattr(config, "AGENT_WORKERS", 2), "config: AGENT_WORKERS changed"),
+    (lambda mp, tmp, prompts: mp.setattr(config, "AGENT_MODEL_RETRIES", 0), "config: AGENT_MODEL_RETRIES changed"),
+    (lambda mp, tmp, prompts: mp.setattr(config, "AGENT_BAD_REPLY_RETRIES", 0), "config: AGENT_BAD_REPLY_RETRIES changed"),
+    (lambda mp, tmp, prompts: mp.setattr(config, "DISCOVER_DEFAULT_TOP_K", 2), "config: DISCOVER_DEFAULT_TOP_K changed"),
     (lambda mp, tmp, prompts: cases(tmp, CASE | {"notes": "changed"}), "case files: dev-aapl-growth changed"),
     (lambda mp, tmp, prompts: mp.setattr(run_eval, "git_commit", lambda: "b" * 40), "commit: aaaaaaa"),
     # Second review: an uncommitted edit kept the commit the same, so a resume mixed two versions of the code.

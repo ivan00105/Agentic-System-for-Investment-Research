@@ -99,6 +99,31 @@ def test_a_b_run_with_every_gold_figure_passes_and_rechecks_offline(tmp_path):
     assert row["minutes"] == 6.0 and row["review"] == ["Must mention: The fiscal year ends 27 September 2025."]
 
 
+def test_rescore_counts_tool_results_and_reflection_steps_with_calls(tmp_path):
+    path = tmp_path / "trace.jsonl"
+    trace(path)
+    events = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    events[2:2] = [
+        {"kind": "self_review", "review": 1},
+        {"kind": "tool_call", "name": "get_financials", "result": {"status": "ok"}, "repeat_of": 1},
+        {"kind": "tool_call", "name": "calculate", "result": {"status": "invalid"}},
+        {"kind": "critic_start", "round": 1},
+        {"kind": "objections", "round": 1},
+        {"kind": "revision_start", "round": 1},
+        {"kind": "tool_call", "name": "read_filing_section", "result": {"status": "unavailable"}},
+        {"kind": "outcomes", "round": 1},
+    ]
+    path.write_text("\n".join(json.dumps(e) for e in events), encoding="utf-8")
+    case = CASE | {"case_type": "fiscal_period_trap", "split": "dev"}
+    row = score.score_run(case, {"condition": "D", "repeat": 1, "trace": path.name}, tmp_path)
+    assert row["reflection"] == {"stages": 3, "stages_with_calls": 2, "tool_calls": 3}
+    rendered = score_tables.markdown([row], {case["id"]: case})
+    assert "| D | dev | fiscal_period_trap | 1 | 1 | 1/1 (100%) |" in rendered
+    assert "| D | calculate | invalid | 1 | 0 | 1 |" in rendered
+    assert "| D | get_financials | ok | 1 | 1 | 1 |" in rendered
+    assert "| D | 3 | 2 | 3 |" in rendered
+
+
 def test_typed_figures_and_a_missing_figure_fail_the_run(tmp_path):
     draft = {"summary": [{"text": "Revenue grew 6.4% to {fact:fact-rev25}.", "citations": ["fact-rev25"]}]}
     [row] = batch(tmp_path, ("B", {"draft": draft}))
