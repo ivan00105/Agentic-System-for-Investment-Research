@@ -23,6 +23,7 @@ from .acceptance import Acceptance, Line, Verdict, threshold
 from .discover_report import render, spec_lines
 from .discover_spec import Interpretation, ScreenSpec, Term, interpret
 from .loop import at_once
+from .report import model_calls, model_lines
 from .runner import AgentRun
 from .trace import Trace, _zero
 
@@ -39,7 +40,7 @@ class Candidate:
     verdict: Verdict | None = None
     run: AgentRun | None = None
     error: str | None = None  # the research run raised instead of returning
-    outcome: str = "not reached"  # picked | rejected | research failed | not reached
+    outcome: str = "not reached"  # picked | rejected | research failed | research stopped | checked only | not reached
 
 
 @dataclass
@@ -70,7 +71,8 @@ def run(question: str, client, settings: ModelSettings, context: ToolContext, un
     try:
         trace.write("run_start", question=question, cutoff=context.cutoff.isoformat(), condition=f"Discover ({condition})",
                     lead="screener", provider=screener_settings.provider, model=screener_settings.model,
-                    decoding=decoding_record(), universe=universe.name, replacements=replacements)
+                    decoding=decoding_record(), universe=universe.name, replacements=replacements,
+                    route_warnings=list(settings.route_warnings))
         with trace.acting_as("screener"):
             found = interpret(question, universe, screener_client, screener_settings, context, trace, ask=ask, defined=defined,
                               edit=edit, review=review, top_k=top_k, on_questions=lambda draft, terms: trace.write(  # shown before the user is asked
@@ -82,8 +84,9 @@ def run(question: str, client, settings: ModelSettings, context: ToolContext, un
         if screener_client is not client and hasattr(screener_client, "close"):
             screener_client.close()
     if found.spec is None or context.stop.is_set():  # cancelled, perhaps while the user was asked: nothing is screened
-        return _close(trace, question, settings, context, universe, found, condition, [], {}, [],
-                      None if context.stop.is_set() else found.error)
+        return _close(trace, question, screener_settings, context, universe, found, condition, [], {}, [],
+                      None if context.stop.is_set() else found.error,
+                      top_k=(found.spec.top_k or config.DISCOVER_DEFAULT_TOP_K) if found.spec else None)
     spec = found.spec
     top_k = spec.top_k or config.DISCOVER_DEFAULT_TOP_K
     trace.write("screen_spec", spec=spec.model_dump(mode="json"), top_k=top_k, terms=found.sources,
@@ -94,17 +97,20 @@ def run(question: str, client, settings: ModelSettings, context: ToolContext, un
         screened = host.call("screen", {"universe": universe.ciks, "sic_prefixes": spec.sic_prefixes,
                                         "filters": [f.model_dump() for f in spec.filters], "rank_by": spec.rank_by,
                                         "descending": spec.descending, "top_k": len(universe.ciks)})
+    if context.stop.is_set() and screened.status != "ok":
+        return _close(trace, question, screener_settings, context, universe, found, condition, [], {},
+                      ["Cancelled during the screen, before any candidates were checked."], None, top_k=top_k)
     if screened.status != "ok":
-        return _close(trace, question, settings, context, universe, found, condition, [], {}, [],
+        return _close(trace, question, screener_settings, context, universe, found, condition, [], {}, [],
                       f"The screen came back {screened.status}: {' '.join(screened.warnings)}", top_k=top_k)
     ranked = [Candidate(c["rank"], c["cik"], c["name"], c["tickers"], c["values"]) for c in screened.data["candidates"]]
-    budget, notes, researched = top_k + replacements, list(screened.warnings), 0
+    budget, notes, researched, picked = top_k + replacements, list(screened.warnings), 0, 0
 
-    def research_wave(wave: list[Candidate], picked: int):
-        """Research the wave's candidates at once, then record each in rank order. A candidate's pick number assumes
-        the ones before it in the wave are picked; it is off only if one of those fails."""
+    def research_wave(wave: list[Candidate], picked: int) -> int:
         jobs = []
         for n, candidate in enumerate(wave):
+            if context.stop.is_set():
+                break
             brief = _brief(question, candidate, spec, universe, picked + n + 1, top_k)
             child = Trace.new(trace.path.parent, echo, parent_run_id=trace.run_id)
             trace.write("research_start", rank=candidate.rank, cik=candidate.cik, name=candidate.name, question=brief,
@@ -112,66 +118,77 @@ def run(question: str, client, settings: ModelSettings, context: ToolContext, un
             jobs.append((candidate, brief, child, research, client, settings, context))
         if len(jobs) == 1:
             _research(*jobs[0])
-        else:
+        elif jobs:
             at_once([partial(_research, *job) for job in jobs], context.stop)
-        for candidate in wave:
+        for candidate, *_ in jobs:
             run = candidate.run
-            if run is not None and run.status != "failed" and not any(run.report.sections.values()):
+            if run is None and candidate.error is None:
+                trace.write("research_end", rank=candidate.rank, cik=candidate.cik, status="skipped", trace=None)
+                continue
+            if run is not None and run.status not in ("failed", "stopped") and not any(run.report.sections.values()):
                 candidate.error = ("The research run stopped at its step limit with no claims." if
                                    run.status == "stopped_at_limit" else "The research run abstained in every section.")
             candidate.outcome = ("research failed" if run is None or run.status == "failed" or candidate.error
-                                 else "picked")
+                                 else "research stopped" if run.status == "stopped" else "picked")
             trace.write("research_end", rank=candidate.rank, cik=candidate.cik, run_id=run and run.run_id,
                         trace=run and str(run.trace_path), status=run.status if run else "crashed",
                         error=candidate.error or (run.error if run else None), totals=run.totals if run else None)
+        return sum(candidate.outcome == "picked" for candidate in wave)
 
-    wave: list[Candidate] = []  # passed the check, waiting to be researched
+    wave: list[Candidate] = []
     for candidate in ranked:
-        if (picked := sum(c.outcome == "picked" for c in ranked)) == top_k:
-            break
-        if context.stop.is_set():
-            notes.append("Cancelled: the candidates after this point were not checked or researched.")
+        if picked == top_k or context.stop.is_set():
             break
         if researched == budget:
             notes.append(f"Stopped at the research limit: {budget} research runs (top {top_k} plus {replacements} "
                          "replacements). Raise --replacements to research more candidates.")
             break
         with trace.acting_as("host"):
-            candidate.verdict = host.check(candidate.cik, candidate.tickers, [*spec.filters, *spec.price_checks],
-                                           spec.rank_by)
-            _flag_rank_drift(candidate, spec.rank_by)
+            verdict = host.check(candidate.cik, candidate.tickers, [*spec.filters, *spec.price_checks], spec.rank_by)
+        if context.stop.is_set():  # a cancelled check may have skipped tools
+            break
+        candidate.verdict = verdict
+        _flag_rank_drift(candidate, spec.rank_by)
         trace.write("candidate", rank=candidate.rank, cik=candidate.cik, name=candidate.name,
-                    verdict=candidate.verdict.state, lines=[asdict(line) for line in candidate.verdict.lines])
-        if candidate.verdict.state != "pass":
+                    verdict=verdict.state, lines=[asdict(line) for line in verdict.lines])
+        if verdict.state != "pass":
             candidate.outcome = "rejected"
             continue
-        # Research runs take minutes, so up to AGENT_WORKERS run at once, one per pick still needed and within the
-        # limit. Checks stay in rank order, so the same candidates are checked, researched and picked as one by one.
+        candidate.outcome = "checked only"
         wave.append(candidate)
         if len(wave) == min(top_k - picked, budget - researched, config.AGENT_WORKERS):
             researched += len(wave)
-            research_wave(wave, picked)
+            picked += research_wave(wave, picked)
             wave = []
-    if wave:  # the ranking ran out, or the run was cancelled, before the wave filled up
-        research_wave(wave, sum(c.outcome == "picked" for c in ranked))
+    if wave and not context.stop.is_set():  # the ranking ran out before the wave filled up
+        research_wave(wave, picked)
     counts = _counts(screened.data["counts"], ranked, top_k)
-    if counts["returned"] < top_k and not any(n.startswith("Stopped at the research limit") for n in notes):
-        notes.append(f"Every ranked candidate was checked: {counts['returned']} of the {top_k} asked for passed.")
-    return _close(trace, question, settings, context, universe, found, condition, ranked, counts, notes, None,
+    if context.stop.is_set():
+        notes.append(f"Cancelled after checking {counts['checked']} of {counts['ranked']} ranked candidates and "
+                     f"returning {counts['returned']} of the {top_k} requested picks.")
+    elif counts["returned"] < top_k and counts["checked"] == counts["ranked"]:
+        notes.append(f"Every ranked candidate was checked. The shortlist contains {counts['returned']} of the "
+                     f"{top_k} requested picks.")
+    return _close(trace, question, screener_settings, context, universe, found, condition, ranked, counts, notes, None,
                   top_k=top_k)
 
 
 def _flag_rank_drift(candidate: Candidate, rank_by: str) -> None:
     """Say so when the filing's value for the ranking metric is far from the frame value that placed the company."""
     framed, filed = candidate.values.get(rank_by), candidate.verdict.rank_value
-    if framed is None or filed is None or Decimal(framed) == 0:
+    frame_value = Decimal(framed) if framed is not None else None
+    if not frame_value or filed is None:
         return
-    if abs(filed - Decimal(framed)) / abs(Decimal(framed)) > Decimal(str(config.DISCOVER_RANK_DRIFT)):
-        candidate.verdict.lines.append(Line("pass", f"Ranked on {rank_by.replace('_', ' ')} {framed} from the SEC frame, "
-                                                    f"but its latest 10-K gives {filed}: the rank may be wrong."))
+    limit = Decimal(str(config.DISCOVER_RANK_DRIFT))
+    if abs(filed - frame_value) / abs(frame_value) > limit:
+        candidate.verdict.lines.append(Line(
+            "warning", f"Ranked on {rank_by.replace('_', ' ')} {framed} from the SEC frame, but its latest 10-K gives "
+            f"{filed}. The difference exceeds {limit:.0%} of the frame value, so the screen rank may be unreliable."))
 
 
 def _research(candidate: Candidate, brief: str, child: Trace, research: Research, client, settings, context):
+    if context.stop.is_set():
+        return
     try:
         candidate.run = research(brief, client, settings, ToolContext(
             cutoff=context.cutoff, sec=context.sec, price_providers=context.price_providers,
@@ -217,7 +234,7 @@ def _counts(screen: dict, ranked: list[Candidate], top_k: int) -> dict:
     checked = sum(c.verdict is not None for c in ranked)
     return {"screened": screen["screened"], "eligible": screen["eligible"], "ranked": len(ranked), "checked": checked,
             "rejected": sum(c.outcome == "rejected" for c in ranked),
-            "researched": sum(c.outcome in ("picked", "research failed") for c in ranked),
+            "researched": sum(c.outcome in ("picked", "research failed", "research stopped") for c in ranked),
             "failed": sum(c.outcome == "research failed" for c in ranked), "replaced": max(0, checked - top_k),
             "returned": sum(c.outcome == "picked" for c in ranked)}
 
@@ -237,16 +254,16 @@ def _close(trace, question, settings, context, universe, found, condition, ranke
             _add(totals, c.run.totals)
             _add(by_agent.setdefault("research", _zero()), c.run.totals)
     status = "failed" if error else "stopped" if context.stop.is_set() else "finished"
-    model = settings.model + (f" (served by {', '.join(trace.hosts)})" if trace.hosts else "")
-    markdown = render(question=question, status=status, cutoff=context.cutoff.isoformat(), model=model,
+    models = model_calls(trace.path)
+    markdown = render(question=question, status=status, cutoff=context.cutoff.isoformat(), model=settings.model,
+                      models=model_lines(models),
                       run_id=trace.run_id, error=error, condition=condition, universe=universe, found=found,
-                      top_k=top_k, counts=counts, candidates=ranked, records=context.records, notes=notes)
-    reached = [c for c in ranked if c.outcome != "not reached"]
-    not_reached = [c for c in ranked if c.outcome == "not reached"][:5]           
+                      top_k=top_k, counts=counts, candidates=ranked, records=context.records,
+                      notes=[*notes, *settings.route_warnings])
     trace.write("run_end", status=status, error=error, totals=totals, own_totals=dict(trace.totals),
-                by_agent=by_agent, counts=counts, terms=found.sources,
+                by_agent=by_agent, counts=counts, top_k=top_k, terms=found.sources,
                 candidates=[{"rank": c.rank, "cik": c.cik, "name": c.name, "outcome": c.outcome,
                              "verdict": c.verdict and c.verdict.state, "run_id": c.run and c.run.run_id,
-                             "trace": c.run and str(c.run.trace_path)} for c in [*reached, *not_reached]],
-                notes=notes, markdown=markdown)
+                             "trace": c.run and str(c.run.trace_path)} for c in ranked],
+                notes=notes, markdown=markdown, models=models)
     return DiscoverRun(trace.run_id, status, found, counts, ranked, markdown, trace.path, totals, error, notes)

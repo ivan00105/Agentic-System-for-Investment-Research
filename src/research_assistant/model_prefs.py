@@ -31,7 +31,7 @@ def load_model_preferences(data_dir: Path | None) -> dict:
     routes = {}
     if isinstance(raw.get("agent_models"), dict):
         for role, source_id in raw["agent_models"].items():
-            if role in ALLOWED_ROLES and isinstance(source_id, str) and source_id.strip():
+            if isinstance(source_id, str) and source_id.strip():
                 routes[role] = source_id.strip()
     return {"default_source": default_source, "agent_models": routes}
 
@@ -68,7 +68,7 @@ def save_model_preferences(data_dir: Path, default_source: str | None = None,
             if not sources[cleaned].configured:
                 raise DomainError(f"Model source {cleaned} is not configured.", "model_source_not_configured", 409)
             next_default = cleaned
-    next_routes = dict(current["agent_models"])
+    next_routes = {role: source for role, source in current["agent_models"].items() if role in ALLOWED_ROLES}
     if agent_models is not None:
         if unknown := set(agent_models) - set(ALLOWED_ROLES):
             raise DomainError(f"Unknown agent role: {', '.join(sorted(unknown))}.", "bad_agent_model", 422)
@@ -92,20 +92,32 @@ def save_model_preferences(data_dir: Path, default_source: str | None = None,
 
 def active_preferences(data_dir: Path | None) -> dict:
     """Saved preferences filtered to sources currently configured in the environment."""
+    return _active_preferences(data_dir, {source.id: source for source in load_model_sources()})
+
+
+def _active_preferences(data_dir: Path | None, sources: dict) -> dict:
     prefs = load_model_preferences(data_dir)
-    sources = {source.id: source for source in load_model_sources()}
-    default_source = prefs["default_source"]
-    if default_source not in sources or not sources[default_source].configured:
+    default_source, warnings = prefs["default_source"], []
+    if default_source and (default_source not in sources or not sources[default_source].configured):
+        warnings.append(f"Saved default model source {default_source} is unavailable.")
         default_source = None
-    routes = {role: sid for role, sid in prefs["agent_models"].items() if sid in sources and sources[sid].configured}
-    return {"default_source": default_source, "agent_models": routes}
+    routes = {}
+    for role, raw_id in prefs["agent_models"].items():
+        source_id = _canonical_source(raw_id, sources)
+        if role not in ALLOWED_ROLES:
+            warnings.append(f"Ignored saved model route for unknown role {role}.")
+        elif source_id not in sources or not sources[source_id].configured:
+            warnings.append(f"Ignored saved model source {raw_id} for {role} because it is unavailable.")
+        else:
+            routes[role] = source_id
+    return {"default_source": default_source, "agent_models": routes, "route_warnings": warnings}
 
 
 def effective_model_settings(data_dir: Path | None, *, default_source: str | None = None,
                              model: str | None = None, agent_models: dict[str, str] | None = None) -> ModelSettings:
     """Resolve active default ModelSettings and per-role routes from saved prefs plus per-run overrides."""
-    prefs = active_preferences(data_dir)
     sources = {source.id: source for source in load_model_sources()}
+    prefs = _active_preferences(data_dir, sources)
     chosen_default = _canonical_source(raw_default, sources) if (raw_default := (default_source or prefs["default_source"])) else None
     if chosen_default:
         if chosen_default not in sources:
@@ -135,5 +147,5 @@ def effective_model_settings(data_dir: Path | None, *, default_source: str | Non
         for role in merged:
             if not base.for_role(role).configured:
                 raise DomainError(f"The model source for {role} is not configured.", "model_source_not_configured", 409)
-    return base
+    return replace(base, route_warnings=tuple(prefs["route_warnings"]))
 

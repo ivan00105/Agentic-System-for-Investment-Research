@@ -1,4 +1,8 @@
 """Render a checked report as Markdown: sections with statuses, the critic's review, numbered sources and flags."""
+import json
+from collections.abc import Iterable
+from pathlib import Path
+
 from .checker import CheckedReport, format_value
 from .draft import SECTIONS
 
@@ -10,17 +14,42 @@ RUN_STATUS = {
 }
 
 
+def model_calls(path: Path) -> list[dict]:
+    with path.open(encoding="utf-8") as file:
+        return recorded_model_calls(json.loads(line) for line in file if line.strip())
+
+
+def recorded_model_calls(events: Iterable[dict]) -> list[dict]:
+    """Group recorded replies by role, returned model and serving host."""
+    seen = {}
+    for event in events:
+        if "usage" in event and event.get("model"):
+            key = event.get("agent"), event["model"], event.get("provider")
+            seen[key] = seen.get(key, 0) + 1
+    return [{"role": role, "model": model, "host": host, "calls": count}
+            for (role, model, host), count in seen.items()]
+
+
+def model_lines(calls: list[dict]) -> list[str]:
+    return [f"{call['role'] or 'Agent'} · {call['model']} · host {call['host'] or 'not reported'} "
+            f"({call['calls']} {'reply' if call['calls'] == 1 else 'replies'})" for call in calls]
+
+
 def render(report: CheckedReport, records: dict[str, dict], *, question: str, status: str, cutoff: str,
            model: str | None = None, plan: str | None = None, run_id: str | None = None,
            error: str | None = None, condition: str | None = None, team: list[str] | None = None,
-           objections: list[dict] | None = None) -> str:
+           objections: list[dict] | None = None, model_replies: list[str] | None = None,
+           parent_run_id: str | None = None) -> str:
     """`team` holds one line per analyst request (condition C): who was asked what, and how it went.
     `objections` are the critic's, each with its outcome (condition D)."""
     number = {record_id: n for n, record_id in enumerate(report.sources, start=1)}
     lines = [f"# {question}", "", f"- Run status: {RUN_STATUS.get(status, status)}", f"- Cutoff: {cutoff}"]
     lines += [f"- Condition: {condition}"] if condition else []
-    lines += [f"- Model: {model}"] if model else []
+    lines += [f"- Configured lead model: {model}"] if model else []
+    lines += [f"- Model reply: {line}" for line in model_replies or []]
     lines += [f"- Run: {run_id}"] if run_id else []
+    if parent_run_id:
+        lines.append(f"- Follow-up to run {parent_run_id}")
     lines += [f"- Error: {error}"] if error else []
     if plan:
         lines += ["", "## Plan", "", plan.strip()]

@@ -49,6 +49,7 @@ class ModelSettings:
     sources: tuple["ModelSource", ...] = ()
     role_routes: dict[str, str] = field(default_factory=dict, repr=False)
     client_factory: Callable | None = field(default=None, repr=False, compare=False)
+    route_warnings: tuple[str, ...] = ()
 
     @property
     def configured(self) -> bool:
@@ -296,13 +297,13 @@ def resolve_model_source(source_id: str, fallback: ModelSettings | None = None) 
         return primary
     if source_id in BUILTIN_PROVIDERS:
         settings = load_provider_settings(source_id)  # type: ignore[arg-type]
-        return replace(settings, role_routes=primary.role_routes, client_factory=primary.client_factory)
+        return replace(settings, role_routes=primary.role_routes, client_factory=primary.client_factory,
+                       route_warnings=primary.route_warnings)
     for source, settings in _custom_model_sources():
         if source.id == source_id:
-            return replace(settings, role_routes=primary.role_routes, client_factory=primary.client_factory)
-    if fallback is not None:
-        return fallback
-    return load_model_settings()
+            return replace(settings, role_routes=primary.role_routes, client_factory=primary.client_factory,
+                       route_warnings=primary.route_warnings)
+    raise DomainError(f"Unknown model source: {source_id}.", "bad_model_source", 422)
 
 
 def make_model_client(settings: ModelSettings):
@@ -357,11 +358,13 @@ def check_model(source_id: str | None = None) -> str:
         with OpenAI(**settings.client_kwargs) as client:
             reply = client.chat.completions.create(
                 model=settings.model, messages=[{"role": "user", "content": "Call the confirm tool."}],
-                tools=[CHECK_TOOL], **settings.request_kwargs(fallbacks=True))
+                tools=[CHECK_TOOL], **settings.agent_kwargs())
     except OpenAIError as exc:
         error, status = safe_model_error(exc), getattr(exc, "status_code", None)
         raise DomainError(f"{error} (HTTP {status})" if status else str(error), error.code, error.status) from None
     served = reply.model or settings.model
+    if host := (reply.model_extra or {}).get("provider"):
+        served = f"{served} (served by {host})"
     if not (reply.choices and reply.choices[0].message.tool_calls):
         raise DomainError(f"{settings.label} answered with {served} but did not call the test tool. "
                           "Agent runs need a model that calls tools.", "model_schema", 502)

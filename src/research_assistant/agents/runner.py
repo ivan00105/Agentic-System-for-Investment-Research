@@ -13,13 +13,13 @@ from openai import OpenAIError
 from .. import config
 from ..model_access import ModelSettings, client_for_role, decoding_record, safe_model_error
 from ..tools.result import Tool, ToolContext
-from . import prompts
+from . import preferences, prompts
 from .checker import CheckedReport, check
 from .claims import ClaimLedger, report_claims
 from .draft import SECTIONS, Draft
 from .loop import Finish, LoopResult, ModelCallCancelled, create, run_loop, toolset
 from .objections import claims_view, evidence_view, issue_list
-from .report import render
+from .report import model_calls, model_lines, render
 from .roles import Role
 from .trace import Trace, operation_timing
 
@@ -66,6 +66,8 @@ def research(question: str, client, settings: ModelSettings, context: ToolContex
     ledger = ledger or ClaimLedger()
     role_client, role_settings = client_for_role(client, settings, lead.name)
     extra_start = {"role_routes": dict(settings.role_routes)} if settings.role_routes else {}
+    if settings.route_warnings:
+        extra_start["route_warnings"] = list(settings.route_warnings)
     trace.write("run_start", question=question, cutoff=context.cutoff.isoformat(), historical=context.historical,
                 condition=condition, lead=lead.name, provider=role_settings.provider, model=role_settings.model,
                 decoding=decoding_record(), max_steps=max_steps, **extra_start)
@@ -188,14 +190,17 @@ def close(trace, question, settings, context, ledger, work: Work, condition, tea
         report.sources = list(context.records)
         notes = [f"The model did not hand in a report ({work.error or work.status}). Every section is abstained; "
                  f"the {len(context.records)} records gathered before it stopped are listed as sources."] + notes
-    report.limitations += notes
-    model = settings.model + (f" (served by {', '.join(trace.hosts)})" if trace.hosts else "")
-    markdown = render(report, context.records, question=question, status=work.status,
-                      cutoff=context.cutoff.isoformat(), model=model, plan=work.plan, run_id=trace.run_id,
+    report.limitations += notes + list(settings.route_warnings)
+    models = model_calls(trace.path)
+    prior = trace.parent_run_id if preferences.PRIOR_REPORT in question else None
+    markdown = render(report, context.records, question=preferences.displayed_question(question) if prior else question,
+                      status=work.status, parent_run_id=prior,
+                      cutoff=context.cutoff.isoformat(), model=settings.model, model_replies=model_lines(models),
+                      plan=work.plan, run_id=trace.run_id,
                       error=work.error, condition=condition, team=team, objections=work.objections)
     trace.write("run_end", status=work.status, error=work.error, totals=dict(trace.totals), by_agent=trace.by_agent,
                 statuses={key: report.section_status(key) for key, _ in SECTIONS}, report=asdict(report),
                 claims=ledger.versions, withdrawn=ledger.withdrawn, objections=work.objections,
                 draft=work.draft.model_dump(mode="json") if work.draft else None,
-                markdown=markdown)
+                markdown=markdown, models=models)
     return AgentRun(trace.run_id, work.status, work.plan, report, markdown, trace.path, dict(trace.totals), work.error)
