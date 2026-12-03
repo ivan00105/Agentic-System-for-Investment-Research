@@ -115,6 +115,8 @@ export function AgentReport({runId, report}: {runId: string; report: Report}) {
     }
     return [...groups.entries()].sort(([left], [right]) => left - right).map(([, records]) => records)
   }, [report.outlook])
+  // Base rates, factors, strategy lab and shortlist risk carry no horizon, so they get a plain list.
+  const otherOutlook = (report.outlook ?? []).filter(record => outlookHorizon(record) == null)
   return <div className="report-layout"><div className="report-body agent-report">
     <section className="report-section summary-section">
       <div className="section-heading"><div className="section-label">THE ANSWER</div><Badge tone={tone(report.status)}>{report.status_label}</Badge></div>
@@ -138,6 +140,13 @@ export function AgentReport({runId, report}: {runId: string; report: Report}) {
         {' '}Check/Compare values are built by the host and cannot be edited in the agent report.</p>
       <div className="cases">
         {outlookGroups.map(records => <OutlookHorizon key={outlookHorizon(records[0])} records={records} onOpen={open} />)}
+        {otherOutlook.length > 0 && <div>
+          <div className="section-heading"><h3>Other host-made records</h3></div>
+          <ul>{otherOutlook.map(record => <li key={record.id}>
+            {record.ticker ? `${record.ticker} · ` : ''}{record.formula}: {outlookValue(record)}{' '}
+            <button type="button" className="text-button" onClick={() => open(record.id)}>Inspect record</button>
+          </li>)}</ul>
+        </div>}
       </div>
     </section>}
     <section className="report-section">
