@@ -1,5 +1,5 @@
 """Host-owned empirical risk outlook from adjusted stock and SPY closes."""
-from datetime import date, timedelta, datetime, timezone
+from datetime import date, timedelta
 
 import exchange_calendars as xcals
 from pydantic import BaseModel, Field
@@ -130,7 +130,7 @@ def run(args: GetOutlookInput, context: ToolContext) -> ToolResult:
                 "id": make_id(prefix, metric), "kind": "calc", "formula": f"outlook_{metric}",
                 "ticker": stock_record["ticker"], "cik": stock_record.get("cik"), "value": round(value, 8),
                 "unit": unit, "start": dates[0], "end": dates[-1],
-                "issued_at": datetime.now(timezone.utc).isoformat(),
+                "issued_at": context.cutoff.isoformat(),
                 "inputs": {
                     "prices": stock_record["id"], "benchmark": benchmark_record["id"], "horizon": horizon,
                     "sessions": dates,
@@ -168,10 +168,15 @@ def run(args: GetOutlookInput, context: ToolContext) -> ToolResult:
         if direction.value is not None:
             direction_result = direction.value
             direction_metrics = {
-                "direction_probability": (direction_result.probability, "ratio"),
                 "direction_base_rate": (direction_result.base_rate, "ratio"),
                 "direction_observations": (float(direction_result.observations), "count"),
             }
+            if direction_result.reliable_edge:
+                direction_status = "Small measured edge; not a buy or sell signal."
+                direction_metrics["direction_probability"] = (direction_result.probability, "ratio")
+            else:
+                direction_status = "No reliable edge."
+            summaries[str(horizon)]["direction_status"] = direction_status
             if direction_result.auc is not None:
                 direction_metrics["direction_auc"] = (direction_result.auc, "ratio")
             if direction_result.brier_skill is not None:
@@ -182,6 +187,7 @@ def run(args: GetOutlookInput, context: ToolContext) -> ToolResult:
                     "id": make_id(prefix, metric), "kind": "calc", "formula": f"outlook_{metric}",
                     "ticker": stock_record["ticker"], "cik": stock_record.get("cik"),
                     "value": round(value, 8), "unit": unit, "start": dates[0], "end": dates[-1],
+                    "issued_at": context.cutoff.isoformat(),
                     "inputs": {
                         "prices": stock_record["id"], "benchmark": benchmark_record["id"], "horizon": horizon,
                         "sessions": dates,
@@ -190,14 +196,17 @@ def run(args: GetOutlookInput, context: ToolContext) -> ToolResult:
                     "notes": [
                         f"Regularised logistic direction model on rolling price features; "
                         f"{direction_result.observations} observations.",
-                        "No reliable edge." if not direction_result.reliable_edge else
-                        "The measured sample has a small positive edge; it is not a buy or sell signal.",
+                        direction_status,
                     ],
                 }
                 context.remember(record)
                 records.append(record)
                 summaries[str(horizon)]["records"].append(record["id"])
+                summaries[str(horizon)]["metrics"][metric] = {
+                    "value": record["value"], "unit": unit, "id": record["id"],
+                }
         else:
+            summaries[str(horizon)]["direction_status"] = "Unavailable."
             warnings.append(f"{horizon}-session direction unavailable: {direction.reason}")
 
     if not records:

@@ -68,6 +68,11 @@ function OutlookHorizon({records, onOpen}: {records: OutlookRecord[]; onOpen: (i
       {baseRate && ` (base rate ${outlookValue(baseRate)})`}
       {brierSkill && `; measured skill ${outlookValue(brierSkill)}`}
       {auc && `; AUC ${outlookValue(auc)}`}. Not a buy or sell signal.</p>}
+    {/* The tool leaves the probability out when there is no reliable edge. */}
+    {!direction && (baseRate || auc || brierSkill) && <p><strong>Direction:</strong> No reliable edge
+      {baseRate && ` (base rate ${outlookValue(baseRate)})`}
+      {brierSkill && `; measured skill ${outlookValue(brierSkill)}`}
+      {auc && `; AUC ${outlookValue(auc)}`}.</p>}
     <details>
       <summary>Details</summary>
       <ul>

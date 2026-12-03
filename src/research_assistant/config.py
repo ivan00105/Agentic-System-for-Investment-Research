@@ -139,7 +139,7 @@ OUTLOOK_CONFORMAL_LEARNING_RATE = 0.01
 # Append-only live outlook records are kept separately from frozen research traces.
 OUTLOOK_LIVE_LOG_NAME = "outlook_live.jsonl"
 OUTLOOK_LIVE_LOG_ENABLED = os.getenv("OUTLOOK_LIVE_LOG_ENABLED", "1").strip().lower() not in {"0", "false", "no"}
-# Local New York time. The live forecast is issued on an XNYS session this many minutes before 16:00 close.
+# Start issuing this many minutes before the XNYS session close, including short sessions.
 OUTLOOK_LOG_BEFORE_CLOSE_MINUTES = 30
 # The bundled list logged prospectively. It is intentionally a snapshot and this note stays visible.
 OUTLOOK_LIVE_UNIVERSE = "sp500_tech"

@@ -260,11 +260,13 @@ class Store:
     def outlook_log(self):
         """Read and verify the append-only outlook chain before exposing it."""
         path = self._outlook_log_path()
-        if not path.exists():
-            return []
+        with self._outlook_lock:
+            if not path.exists():
+                return []
+            lines = path.read_text(encoding="utf-8").splitlines()
         entries = []
         previous = None
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in lines:
             try:
                 entry = OutlookLogEntry.model_validate_json(line)
             except ValueError as exc:
@@ -279,53 +281,64 @@ class Store:
             previous = entry.hash
         return entries
 
-    def _append_outlook(self, kind, payload):
-        entries = self.outlook_log()
-        body = {
-            "sequence": len(entries) + 1,
-            "recorded_at": utcnow().isoformat(),
-            "kind": kind,
-            "payload": payload,
-            "previous_hash": entries[-1].hash if entries else None,
-        }
-        canonical = OutlookLogEntry.model_validate({**body, "hash": "0" * 64}).model_dump(
-            mode="json", exclude={"hash"}
-        )
-        body["hash"] = hashlib.sha256(
-            json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()
-        ).hexdigest()
-        entry = OutlookLogEntry.model_validate(body)
-        path = self._outlook_log_path()
-        with path.open("a", encoding="utf-8", newline="\n") as stream:
-            stream.write(entry.model_dump_json() + "\n")
-        return entry
+    def _append_outlook(self, kind, items):
+        if not items:
+            return []
+        id_key = "id" if kind == "record" else "forecast_id"
+        with self._outlook_lock:
+            existing = self.outlook_log()
+            by_id = {entry.payload.get(id_key): entry for entry in existing if entry.kind == kind}
+            previous = existing[-1].hash if existing else None
+            created, result = [], []
+            for item in items:
+                payload = item.model_dump(mode="json") if hasattr(item, "model_dump") else dict(item)
+                item_id = payload.get(id_key)
+                if kind == "record" and not item_id:
+                    raise DomainError("Outlook records require an id.", "invalid_outlook_record")
+                if kind == "outcome" and (not item_id or not payload.get("resolved_at")):
+                    raise DomainError("Outcomes require forecast_id and resolved_at.", "invalid_outlook_outcome")
+                if item_id in by_id:
+                    entry = by_id[item_id]
+                    if entry.payload != payload:
+                        raise DomainError(f"Outlook {kind} identifiers are immutable.", "immutable_record", 409)
+                    result.append(entry)
+                    continue
+                body = {
+                    "sequence": len(existing) + len(created) + 1,
+                    "recorded_at": utcnow().isoformat(),
+                    "kind": kind,
+                    "payload": payload,
+                    "previous_hash": previous,
+                }
+                canonical = OutlookLogEntry.model_validate({**body, "hash": "0" * 64}).model_dump(
+                    mode="json", exclude={"hash"}
+                )
+                body["hash"] = hashlib.sha256(
+                    json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()
+                ).hexdigest()
+                entry = OutlookLogEntry.model_validate(body)
+                previous = entry.hash
+                by_id[item_id] = entry
+                created.append(entry)
+                result.append(entry)
+            if created:
+                with self._outlook_log_path().open("a", encoding="utf-8", newline="\n") as stream:
+                    stream.writelines(entry.model_dump_json() + "\n" for entry in created)
+            return result
 
     def append_outlook_record(self, record):
-        """Append a forecast/event record; an existing record ID can never be changed."""
-        with self._outlook_lock:
-            payload = record.model_dump(mode="json") if hasattr(record, "model_dump") else dict(record)
-            record_id = payload.get("id")
-            if not record_id:
-                raise DomainError("Outlook records require an id.", "invalid_outlook_record")
-            for entry in self.outlook_log():
-                if entry.kind == "record" and entry.payload.get("id") == record_id:
-                    if entry.payload != payload:
-                        raise DomainError("Outlook record identifiers are immutable.", "immutable_record", 409)
-                    return entry
-            return self._append_outlook("record", payload)
+        return self.append_outlook_records([record])[0]
+
+    def append_outlook_records(self, records):
+        """Verify the chain once before appending a batch of immutable forecasts."""
+        return self._append_outlook("record", records)
 
     def append_outlook_outcome(self, outcome):
-        """Append an observed outcome separately; forecasts themselves remain immutable."""
-        with self._outlook_lock:
-            payload = outcome.model_dump(mode="json") if hasattr(outcome, "model_dump") else dict(outcome)
-            if not payload.get("forecast_id") or not payload.get("resolved_at"):
-                raise DomainError("Outcomes require forecast_id and resolved_at.", "invalid_outlook_outcome")
-            for entry in self.outlook_log():
-                if entry.kind == "outcome" and entry.payload.get("forecast_id") == payload["forecast_id"]:
-                    if entry.payload != payload:
-                        raise DomainError("Outlook outcome identifiers are immutable.", "immutable_record", 409)
-                    return entry
-            return self._append_outlook("outcome", payload)
+        return self.append_outlook_outcomes([outcome])[0]
+
+    def append_outlook_outcomes(self, outcomes):
+        """Verify the chain once before appending a batch of observed outcomes."""
+        return self._append_outlook("outcome", outcomes)
 
     def recover(self):
         with self.connect() as db:

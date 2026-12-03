@@ -141,6 +141,18 @@ def test_direction_logistic_is_regularised_and_reports_no_unproven_edge():
     assert isinstance(result.value.reliable_edge, bool)
 
 
+def test_direction_forecast_uses_the_latest_close():
+    stock = [100.0 + (index - 170) ** 2 / 300 for index in range(200)]
+    benchmark = [100.0] * len(stock)
+    kwargs = dict(min_observations=60, regularization=0.01, learning_rate=0.05, max_iterations=100)
+
+    ordinary = quant.direction_forecast(stock, benchmark, 20, **kwargs).value
+    higher_close = quant.direction_forecast(stock[:-1] + [stock[-1] + 10], benchmark, 20, **kwargs).value
+
+    assert ordinary.base_rate == higher_close.base_rate
+    assert higher_close.probability != pytest.approx(ordinary.probability)
+
+
 def test_factor_exposure_and_shortlist_are_pure():
     stock = [0.01, -0.02, 0.03, 0.01, -0.01]
     factors = {"MKT": [0.02, -0.01, 0.02, 0.01, -0.02],
