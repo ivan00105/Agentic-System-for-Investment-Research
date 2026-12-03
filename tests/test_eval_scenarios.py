@@ -114,5 +114,5 @@ def test_discover_impossible_filter_leaves_an_empty_shortlist_without_research(t
                           condition=single_agent.CONDITION, trace_dir=tmp_path / "traces")
     assert result.status == "finished" and result.counts["screened"] == len(declared.ciks)
     assert result.counts["eligible"] == result.counts["researched"] == result.counts["returned"] == 0
-    assert "No candidate passed." in result.markdown
+    assert "The shortlist contains 0 of the 1 requested picks." in result.markdown
     assert len(client.requests) == 1
