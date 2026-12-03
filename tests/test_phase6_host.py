@@ -144,3 +144,36 @@ def test_outlook_scheduler_uses_exchange_session_before_close(tmp_path, monkeypa
     entries = scheduler.store.outlook_log()
     assert entries
     assert all(entry.payload["anchor_date"] == "2026-11-19" for entry in entries if entry.kind == "record")
+
+
+
+def test_calendar_scan_survives_new_records_from_another_tool(tmp_path, monkeypatch):
+    context = make_context(tmp_path)
+    event = _event().model_dump(mode="json")
+    context.remember({"kind": "event", **event})
+    validate = EventRecord.model_validate
+
+    def add_record_during_scan(data):
+        context.remember({"id": "company-apple", "kind": "company"})
+        return validate(data)
+
+    monkeypatch.setattr(EventRecord, "model_validate", add_record_during_scan)
+    assert get_events(GetEventsInput(ticker="AAPL"), context).ids == [event["id"]]
+
+
+def test_market_view_ids_are_selected_from_one_snapshot(tmp_path):
+    class SharedRecords(dict):
+        def items(self):
+            for item in super().items():
+                yield item
+                self["other-tool-result"] = {"kind": "company"}
+
+    context = make_context(tmp_path)
+    context.records = SharedRecords()
+    context.remember({"kind": "event", **_event().model_dump(mode="json")})
+    context.remember({"id": "event-option-range-test", "kind": "calc", "ticker": "AAPL",
+                      "formula": "option_implied_range"})
+
+    result = get_events(GetEventsInput(ticker="AAPL"), context)
+    assert result.data["market_view_record_ids"] == ["event-option-range-test"]
+    assert result.ids == ["event-aapl-earnings", "event-option-range-test"]

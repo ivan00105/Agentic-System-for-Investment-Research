@@ -58,7 +58,7 @@ def upcoming(
     records: dict[str, dict], ticker: str, as_of: date, observed_before: datetime | None = None
 ) -> list[EventRecord]:
     result = []
-    for data in records.values():
+    for data in records.copy().values():
         if data.get("kind") != "event" or data.get("ticker") != ticker:
             continue
         event = EventRecord.model_validate({key: value for key, value in data.items() if key != "kind"})

@@ -59,3 +59,9 @@ def test_finish_tool_schemas_avoid_nullable_anyof_for_limited_providers():
         encoded = json.dumps(schema)
         assert '"anyOf": [{"type": "string"}, {"type": "null"}]' not in encoded
         assert '"anyOf": [{"type": "integer"}, {"type": "null"}]' not in encoded
+
+
+
+def test_plan_prompts_point_outlook_questions_to_the_available_tools():
+    assert "`get_outlook`" in prompts.load("plan")
+    assert "`ask_market`" in prompts.load("coordinator_plan")

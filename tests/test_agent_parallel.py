@@ -16,7 +16,7 @@ from test_agent_loop import FINISH, events
 
 from research_assistant import config
 from research_assistant.agents import discover, single_agent, team
-from research_assistant.agents.loop import at_once, run_loop
+from research_assistant.agents.loop import at_once, create, run_loop
 from research_assistant.agents.trace import Trace
 from research_assistant.tools.result import Tool, ToolResult
 
@@ -62,8 +62,12 @@ def test_a_steps_calls_to_different_tools_run_at_once_and_are_answered_in_the_or
                                                reply(tool_calls=[("submit_answer", {"cik": "1"})]), max_steps=1)
     assert result.status == "stopped_at_limit" and result.output.cik == "1" and len(client.requests) == 2
     assert [(r["source"], r["status"]) for r in tool_results(messages)] == [("slow", "ok"), ("mid", "ok"), ("fast", "ok")]
-    logged = [(e["name"], e["agent"], e["arguments"]["n"]) for e in events(trace) if e["kind"] == "tool_call"]
-    assert logged == [("slow", "coordinator", 1), ("mid", "coordinator", 2), ("fast", "coordinator", 3)]
+    logged = [e for e in events(trace) if e["kind"] == "tool_call"]
+    assert [(e["name"], e["agent"], e["arguments"]["n"]) for e in logged] == [
+        ("slow", "coordinator", 1), ("mid", "coordinator", 2), ("fast", "coordinator", 3)]
+    slow, _, fast = logged
+    assert slow["started_at"] <= fast["at"] < slow["at"]
+    assert slow["duration_ms"] > fast["duration_ms"]
 
 
 def test_calls_to_one_tool_run_in_order_so_a_repeat_is_still_skipped(tmp_path, workers):
@@ -215,3 +219,41 @@ def test_picks_are_researched_at_once_and_replaced_as_they_are_one_by_one(tmp_pa
     # Both started before either ended, and they are recorded in rank order.
     assert research == [("research_start", apple), ("research_start", jpm), ("research_end", apple),
                         ("research_end", jpm)]
+
+
+
+def test_nested_pools_share_model_call_slots_across_clients(workers):
+    stop = threading.Event()
+    width = 3
+    total = width ** 2
+    first_wave = threading.Barrier(width, timeout=10)
+    lock = threading.Lock()
+    active = high_water = started = 0
+
+    def answer(messages):
+        nonlocal active, high_water, started
+        with lock:
+            started += 1
+            first = started <= width
+            active += 1
+            high_water = max(high_water, active)
+        try:
+            if first:
+                first_wave.wait()
+            time.sleep(0.05)
+            return reply(messages[0]["content"])
+        finally:
+            with lock:
+                active -= 1
+
+    def branch(index):
+        client = FakeClient(*([answer] * width))
+
+        def ask(step):
+            return create(client, messages=[{"role": "user", "content": f"{index}:{step}"}]).choices[0].message.content
+
+        return at_once([lambda step=step: ask(step) for step in range(width)], stop)
+
+    results = at_once([lambda index=index: branch(index) for index in range(width)], stop)
+    assert results == [[f"{i}:{j}" for j in range(width)] for i in range(width)]
+    assert started == total and high_water == width

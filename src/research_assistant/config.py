@@ -273,6 +273,9 @@ AGENT_SELF_REVIEW_PASSES = 1
 # Tool calls of one model step, and Discover picks, run at most this many at once: three covers the coordinator asking
 # its three analysts in one step and Discover's three default picks. 1 runs everything one at a time, as before.
 AGENT_WORKERS = 3
+# In-flight agent model requests across all clients and nested pools in this process. Bounds provider
+# contention independently of tool workers. A request waits for its turn and keeps the SDK retry policy.
+AGENT_MODEL_WORKERS = 3
 # Condition D's critic (REFERENCE §3): reviews of the report per run. After a review with a material objection the
 # coordinator revises the report and the critic reviews it again; it stops sooner once no material objection has a
 # feasible next action. A guard, not a target: more debate rounds can make results worse (Kaesberg et al. 2025).

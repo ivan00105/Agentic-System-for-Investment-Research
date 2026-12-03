@@ -93,3 +93,16 @@ def test_records_added_by_other_threads_are_frozen_once_without_a_crash(tmp_path
     assert not problems
     keys = [key for batch in frozen for key in batch]
     assert sorted(keys) == sorted(records) and len(keys) == 6000  # every record once, none twice
+
+
+
+def test_run_duration_uses_monotonic_time_from_run_start(tmp_path, monkeypatch):
+    from research_assistant.agents import trace as trace_module
+
+    ticks = iter([400, 412.5])
+    monkeypatch.setattr(trace_module, "monotonic", lambda: next(ticks), raising=False)
+    trace = Trace(tmp_path / "trace.jsonl", "run-1")
+    trace.write("run_start")
+    trace.write("note")
+    end = trace.write("run_end")
+    assert end["duration_ms"] == 12_500

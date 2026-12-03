@@ -4,6 +4,7 @@ import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from time import monotonic
 from typing import Callable
 from uuid import uuid4
 
@@ -15,6 +16,17 @@ USAGE_FIELDS = ("prompt_tokens", "completion_tokens", "total_tokens")
 def _zero() -> dict:
     # cached_tokens and cost stay None unless the provider reports them (OpenRouter does in `usage`).
     return {"model_calls": 0, "tool_calls": 0, **dict.fromkeys(USAGE_FIELDS, 0), "cached_tokens": None, "cost": None}
+
+
+@contextmanager
+def operation_timing():
+    """Capture wall timestamps and elapsed time where the operation runs, even if its event is appended later."""
+    timing = {"started_at": datetime.now(timezone.utc).isoformat()}
+    start = monotonic()
+    try:
+        yield timing
+    finally:
+        timing.update(at=datetime.now(timezone.utc).isoformat(), duration_ms=(monotonic() - start) * 1000)
 
 
 class Trace:
@@ -34,6 +46,7 @@ class Trace:
         self.hosts: list[str] = []
         self.frozen: dict[str, dict] = {}  # records already saved in this trace, by ID
         self.by_agent: dict[str, dict] = {}  # totals per role
+        self._started: float | None = None
         self._lock = threading.Lock()  # one writer at a time, so seq is unique and in file order
         self._role = threading.local()  # the role writing events now, per thread (see acting_as)
 
@@ -65,8 +78,12 @@ class Trace:
             self.seq += 1
             event = {"seq": self.seq, "at": datetime.now(timezone.utc).isoformat(), "kind": kind,
                      **({"agent": agent} if agent else {}), **fields}
-            if kind == "run_start" and self.parent_run_id:  # History nests the run under its parent (agents/saved.py)
-                event["parent_run_id"] = self.parent_run_id
+            if kind == "run_start":
+                self._started = monotonic()
+                if self.parent_run_id:
+                    event["parent_run_id"] = self.parent_run_id
+            if kind == "run_end" and self._started is not None:
+                event["duration_ms"] = (monotonic() - self._started) * 1000
             if "usage" in fields:
                 self._count(fields["usage"] or {}, agent)
                 if fields.get("provider") and fields["provider"] not in self.hosts:

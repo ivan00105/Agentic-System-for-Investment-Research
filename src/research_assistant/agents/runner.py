@@ -17,11 +17,11 @@ from . import prompts
 from .checker import CheckedReport, check
 from .claims import ClaimLedger, report_claims
 from .draft import SECTIONS, Draft
-from .loop import Finish, LoopResult, create, run_loop, toolset
+from .loop import Finish, LoopResult, ModelCallCancelled, create, run_loop, toolset
 from .objections import claims_view, evidence_view, issue_list
 from .report import render
 from .roles import Role
-from .trace import Trace
+from .trace import Trace, operation_timing
 
 SUBMIT = Finish("submit_report", "Hand in the finished report. Every number is a {fact:ID} or {calc:ID} placeholder "
                 "and every claim cites the record IDs it rests on.", Draft)
@@ -90,7 +90,11 @@ def _work(question, client, settings, context, lead, trace, ledger, extra_tools,
         work.status = "stopped"
         return work
     try:
-        work.plan = _plan(question, client, settings.model, kwargs, cutoff, trace, lead, extra_tools)
+        work.plan = _plan(question, client, settings.model, kwargs, cutoff, trace, lead, extra_tools, context.stop)
+    except ModelCallCancelled:
+        work.status = "stopped"
+        trace.write("cancelled", step=0)
+        return work
     except (OpenAIError, TimeoutError) as exc:
         work.error = str(safe_model_error(exc))
         trace.write("error", step=0, error=work.error, type=type(exc).__name__)
@@ -123,15 +127,16 @@ def _work(question, client, settings, context, lead, trace, ledger, extra_tools,
     return work
 
 
-def _plan(question, client, model, kwargs, cutoff, trace, lead: Role, extra_tools) -> str:
+def _plan(question, client, model, kwargs, cutoff, trace, lead: Role, extra_tools, stop) -> str:
     """One call without tools: a short plan that the lead's loop then follows."""
     tools = "\n".join(f"- {tool.name}: {tool.description}" for tool in toolset(lead.tools, extra_tools).values())
     messages = [{"role": "system", "content": prompts.load(lead.plan_prompt, cutoff=cutoff, tools=tools)},
                 {"role": "user", "content": question}]
-    response = create(client, model=model, messages=messages, **kwargs)
+    with operation_timing() as timing:
+        response = create(client, stop=stop, model=model, messages=messages, **kwargs)
     plan = ((response.choices[0].message.content if response.choices else None) or "").strip()
     trace.write("plan", plan=plan, model=response.model, provider=(response.model_extra or {}).get("provider"),
-                usage=response.usage.model_dump() if response.usage else None)
+                usage=response.usage.model_dump() if response.usage else None, **timing)
     return plan
 
 
