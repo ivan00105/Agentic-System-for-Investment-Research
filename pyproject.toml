@@ -29,7 +29,7 @@ where = ["src"]
 [tool.ruff]
 line-length = 120
 target-version = "py312"
-extend-exclude = [".archify", "graphify-out", "verification", "docs/archive"]
+extend-exclude = [".archify", "graphify-out", "verification", "docs/archive", "experiement"]
 
 [tool.ruff.lint]
 # Bug-catching rules only. Style rules wait until the old code is reformatted in one go.
