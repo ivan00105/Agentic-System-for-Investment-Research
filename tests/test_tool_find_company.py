@@ -61,6 +61,16 @@ def test_unlisted_name_falls_back_to_all_filers(tmp_path):
     assert any("not in SEC's current ticker list" in w for w in result.warnings)
 
 
+def test_a_past_cutoff_warns_that_the_ticker_list_is_todays(tmp_path):
+    context = make_context(tmp_path)
+    context.historical = True
+    result = run(FindCompanyInput(query="AAPL"), context)
+    assert result.status == "ok"
+    assert any("as of today, not as of 2026-11-01" in w for w in result.warnings)
+    live, _ = find(tmp_path, "AAPL")
+    assert not any("as of today" in w for w in live.warnings)
+
+
 def test_no_match_is_not_found(tmp_path):
     result, _ = find(tmp_path, "Zzyzx Quantum Unobtainium")
     assert result.status == "not_found" and result.ids == []

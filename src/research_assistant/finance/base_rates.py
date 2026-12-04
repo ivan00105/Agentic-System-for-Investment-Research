@@ -52,8 +52,8 @@ def observations(cik: str, revenue_rows: list[dict], operating_rows: list[dict],
         if value < revenue_floor:
             continue
         margin = None
-        if end in operating and Decimal(str(operating[end]["value"])) is not None:
-            margin = Decimal(str(operating[end]["value"])) / value if value > 0 else None
+        if end in operating and value > 0:
+            margin = Decimal(str(operating[end]["value"])) / value
         result.append(CompanyYear(cik, date.fromisoformat(end), value, margin))
     return sorted(result, key=lambda item: item.end)
 

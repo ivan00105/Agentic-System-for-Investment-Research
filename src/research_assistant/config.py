@@ -159,6 +159,9 @@ FACTOR_CACHE_MAX_AGE_DAYS = 30
 DIRECTION_MIN_OBSERVATIONS = 252
 FACTOR_MIN_OBSERVATIONS = 252
 SHORTLIST_MIN_OBSERVATIONS = 20
+# A shortlist "selloff" is SPY falling at least 10% over 20 sessions (about a month): a sharp market drop, not a dip.
+SHORTLIST_SELLOFF_DAYS = 20
+SHORTLIST_SELLOFF_DROP = -0.10
 # Ridge-style regularisation and gradient descent settings for the small in-repo logistic direction model.
 DIRECTION_REGULARIZATION = 0.01
 DIRECTION_LEARNING_RATE = 0.05
@@ -312,6 +315,8 @@ DISCOVER_DEFAULT_TOP_K = 3
 DISCOVER_MAX_REPLACEMENTS = 3
 # A candidate whose ranking metric differs this much (as a fraction) between the SEC frame that ranked it and its
 # latest 10-K gets a flagged line, since frames can hold a wrong or restated value. The pick is kept, not rejected.
+# 25% is a judgement call, not measured: far above the few-percent change of an ordinary restatement, so only a
+# clearly different figure (wrong period, unit or restated base) is flagged.
 DISCOVER_RANK_DRIFT = 0.25
 # The set-up of a Research or Check run started from the web page, unless Advanced options pick another: D, the
 # analyst team with its critic, is the full design.

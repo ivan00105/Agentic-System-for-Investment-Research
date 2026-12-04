@@ -61,6 +61,10 @@ def test_shortlist_risk_handles_mocked_price_series(tmp_path, monkeypatch):
     )
     assert result.status in ("ok", "partial")
     assert result.ids
+    # SPY only rises in this series, so the record says there was no selloff instead of reusing the basket's drawdown.
+    record = context.records[result.ids[0]]
+    assert record["selloff_basket_return"] is None and record["selloff_windows"] == 0
+    assert any("no basket selloff figure" in w for w in result.warnings)
 
 
 def test_strategy_lab_stops_at_the_cutoff(tmp_path, monkeypatch):
@@ -74,6 +78,7 @@ def test_strategy_lab_stops_at_the_cutoff(tmp_path, monkeypatch):
     assert spans["value"] == ("2015-12-30", "2016-01-04", 3)
     assert spans["momentum"] == ("1926-11-03", "2016-01-04", 4)
     assert any("today's copy" in warning for warning in result.warnings)
+    assert any("before costs" in warning for warning in result.warnings)
 
     before = make_context(tmp_path, cutoff=datetime(1920, 1, 1, tzinfo=timezone.utc))
     assert get_strategy_lab.run(get_strategy_lab.GetStrategyLabInput(), before).status == "unsupported"

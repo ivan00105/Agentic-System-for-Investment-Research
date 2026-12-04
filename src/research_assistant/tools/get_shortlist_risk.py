@@ -40,11 +40,17 @@ def run(args: GetShortlistRiskInput, context: ToolContext) -> ToolResult:
         parts.append(benchmark_record["id"])
     else:
         warnings.append("SPY benchmark unavailable; basket selloff context is omitted.")
-    outcome = quant.shortlist_risk(aligned, benchmark, config.TRADING_DAYS_PER_YEAR)
+    outcome = quant.shortlist_risk(
+        aligned, benchmark, config.TRADING_DAYS_PER_YEAR,
+        selloff_days=config.SHORTLIST_SELLOFF_DAYS, selloff_drop=config.SHORTLIST_SELLOFF_DROP,
+    )
     if outcome.value is None:
         return ToolResult(status="unsupported", source="shortlist",
                           warnings=warnings + [outcome.reason or "Shortlist risk is unavailable."])
     result = outcome.value
+    if benchmark and result.selloff_basket_return is None:
+        warnings.append(f"SPY had no {config.SHORTLIST_SELLOFF_DAYS}-session fall of "
+                        f"{-config.SHORTLIST_SELLOFF_DROP:.0%} or more in this window; no basket selloff figure.")
     correlations = [{"left": left, "right": right, "correlation": round(correlation, 8)}
                     for (left, right), correlation in sorted(result.correlations.items())]
     prefix = make_id("shortlist", "|".join(sorted(aligned)))
@@ -57,7 +63,7 @@ def run(args: GetShortlistRiskInput, context: ToolContext) -> ToolResult:
         "status": "ok", "ticker_count": result.ticker_count, "observations": result.observations,
         "correlations": correlations, "equal_weight_volatility": result.equal_weight_volatility,
         "parts_volatility": result.parts_volatility,
-        "selloff_basket_drawdown": result.selloff_basket_drawdown,
+        "selloff_basket_return": result.selloff_basket_return, "selloff_windows": result.selloff_windows,
         "method": "Equal-weight basket: 1/N each, using only the shared adjusted-close window.",
     }
     context.remember(record)

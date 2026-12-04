@@ -24,6 +24,8 @@ def run(_args: GetStrategyLabInput, context: ToolContext) -> ToolResult:
     last_day = prices.last_known_day(context.cutoff).strftime("%Y%m%d")
     strategies = []
     warnings = ["No rules were searched or fitted; these are published factor premia.",
+                "Returns are before costs: they are long-short factor portfolios with no trading or shorting costs, "
+                "so an investor would have earned less.",
                 "The history is today's copy of the library, cut at the research cutoff; Ken French revises it, so it "
                 "can differ from what was published then."]
     for name, values in series.items():

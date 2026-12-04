@@ -246,13 +246,18 @@ class ShortlistRisk:
     correlations: dict[tuple[str, str], float]
     equal_weight_volatility: float
     parts_volatility: dict[str, float]
-    selloff_basket_drawdown: float | None
+    # Worst basket return over a window in which SPY fell by the selloff drop; None if SPY had no such window.
+    selloff_basket_return: float | None
+    selloff_windows: int
 
 
 def shortlist_risk(
     aligned: dict[str, dict[str, float]],
     benchmark: dict[str, float] | None,
     periods_per_year: int,
+    *,
+    selloff_days: int,
+    selloff_drop: float,
 ) -> Outcome:
     """Correlations and equal-weight basket risk over a shared trading-date window."""
     tickers = sorted(aligned)
@@ -286,26 +291,19 @@ def shortlist_risk(
     basket_vol = statistics.pstdev(basket) * math.sqrt(periods_per_year) if len(basket) >= 2 else 0.0
     parts = {ticker: statistics.pstdev(rows) * math.sqrt(periods_per_year)
              for ticker, rows in return_rows.items()}
-    selloff = None
+    selloff, selloff_windows = None, 0
     if benchmark:
         bench_values = [benchmark[day] for day in dates]
         bench_returns = [b / a - 1 for a, b in zip(bench_values, bench_values[1:], strict=False) if a > 0]
-        basket_values = [1.0]
-        for value in basket:
-            basket_values.append(basket_values[-1] * (1 + value))
-        worst = 0.0
-        peak = basket_values[0]
-        for value in basket_values:
-            peak = max(peak, value)
-            worst = min(worst, value / peak - 1)
-        # Report a drawdown for the basket on windows in which SPY fell at least 10%; fallback to basket history.
-        selloff_windows = []
-        horizon = min(20, len(bench_returns))
-        for index in range(len(bench_returns) - horizon + 1):
-            market_move = 1.0
-            for value in bench_returns[index:index + horizon]:
-                market_move *= 1 + value
-            if market_move - 1 <= -0.10:
-                selloff_windows.append(index)
-        selloff = worst if selloff_windows else worst
-    return Outcome(ShortlistRisk(len(tickers), len(dates), correlations, basket_vol, parts, selloff))
+        basket_moves = []
+        for index in range(min(len(bench_returns), len(basket)) - selloff_days + 1):
+            market_move, basket_move = 1.0, 1.0
+            for bench_day, basket_day in zip(bench_returns[index:index + selloff_days],
+                                             basket[index:index + selloff_days], strict=True):
+                market_move *= 1 + bench_day
+                basket_move *= 1 + basket_day
+            if market_move - 1 <= selloff_drop:
+                basket_moves.append(basket_move - 1)
+        selloff_windows = len(basket_moves)
+        selloff = min(basket_moves) if basket_moves else None
+    return Outcome(ShortlistRisk(len(tickers), len(dates), correlations, basket_vol, parts, selloff, selloff_windows))
