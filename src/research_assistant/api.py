@@ -7,6 +7,7 @@ from fastapi import FastAPI, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import agent_api, companies_api
@@ -68,9 +69,9 @@ def create_app(data_dir: Path | None = None):
             try:
                 yield
             finally:
+                await run_in_threadpool(app.state.agent_runs.stop_all)
                 app.state.outlook_scheduler.close()
                 app.state.application.close()
-                app.state.agent_runs.stop_all()
 
     app = FastAPI(title="Fieldnote Research", version="0.1.0", lifespan=lifespan)
     app.state.data_dir = root
@@ -124,6 +125,7 @@ def create_app(data_dir: Path | None = None):
             "model": effective.model,
             "default_model_source": default_source,
             "default_agent_models": prefs["agent_models"],
+            "route_warnings": prefs["route_warnings"],
             "model_sources": [
                 {"id": s.id, "label": s.label, "provider": s.provider, "model": s.model, "configured": s.configured}
                 for s in sources

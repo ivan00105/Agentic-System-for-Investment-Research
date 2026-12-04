@@ -15,7 +15,7 @@ from .evidence import load
 from .figures import figures, raw
 from .objections import ISSUES
 from .progress import timeline
-from .report import RUN_STATUS, describe
+from .report import RUN_STATUS, describe, recorded_model_calls
 from .sources import GROUPS, chip, detail
 
 RUN_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")  # the IDs Trace.new gives; any other file is not a run
@@ -40,7 +40,7 @@ def tree(folder: Path) -> list[dict]:
     roots = {run_id: _root(run_id, parents) for run_id in found}
     top = {run_id: run | {"children": []} for run_id, run in found.items() if roots[run_id] == run_id}
     for run_id in sorted(parents):  # oldest first: pick 1, pick 2, ...
-        child = found[run_id]  # a child that isn't a pick came from "Compare these" on the shortlist
+        child = found[run_id]
         top[roots[run_id]]["children"].append(child | {"kind": child["kind"] or "comparison"})
     return list(top.values())
 
@@ -65,14 +65,17 @@ def _summary(path: Path, mark: dict | None) -> tuple[dict, list[str]] | None:
         return None
     end, mark = last if last and last.get("kind") == "run_end" else {}, mark or {}
     question, note = preferences.split(first.get("question"))
-    pick = pick_title(question)
+    follow_up = bool(first.get("parent_run_id") and question and preferences.PRIOR_REPORT in question)
+    if follow_up:
+        question = preferences.displayed_question(question)
+    pick = pick_title(question) if not follow_up else None
     # The title: the user's label, a pick's company, else the question. Lists clamp it; the run page shows it all.
     return ({"run_id": path.stem, "title": mark.get("label") or pick or question, "label": mark.get("label"),
-             "question": question, "preferences": note, "kind": "pick" if pick else None,
+             "question": question, "preferences": note, "kind": "pick" if pick else "follow-up" if follow_up else None,
              "parent_run_id": first.get("parent_run_id"), "archived": bool(mark.get("archived")),
              "condition": first.get("condition"), "cutoff": first.get("cutoff"), "model": first.get("model"),
              "started_at": first.get("at"), "status": end.get("status"), "ended_at": end.get("at"),
-             "totals": end.get("totals")},
+             "totals": end.get("totals"), "route_warnings": first.get("route_warnings") or []},
             [c["run_id"] for c in end.get("candidates") or [] if isinstance(c, dict) and c.get("run_id")])
 
 
@@ -165,6 +168,7 @@ def report(path: Path) -> dict | None:
         status = (empty_status(key, answered=bool(checked["sections"].get("summary"))) if not claims
                   else "qualified" if any(c["flags"] for c in claims) else "cited")
         sections.append({"key": key, "heading": heading, "status": status, "claims": claims})
+    places = _places(checked)
     outlook = [
         r for r in run.records.values()
         if r.get("kind") == "calc"
@@ -179,13 +183,26 @@ def report(path: Path) -> dict | None:
     return {"status": end["status"], "status_label": RUN_STATUS.get(end["status"], end["status"]),
             "error": end.get("error"), "sections": sections, "limitations": checked.get("limitations", []),
             "flags": [f"{flag['where']}: {flag['problem']}" for flag in checked.get("flags", [])],
-            "objections": [_objection(o) for o in end.get("objections") or []],
+            "objections": [_objection(o, places) for o in end.get("objections") or []],
             "sources": [_source(n, i, run.records) for i, n in number.items()],
             "figures": figures(checked["sources"], _shown(end, run.records), run.records) if checked else None,
             "raw": raw(checked["sources"], run.records) if checked else [],
             "outlook": outlook,
             "discover": _discover(run, path.parent) if "candidates" in end else None,
-            "markdown": end.get("markdown") or ""}
+            "markdown": end.get("markdown") or "", "models": end["models"] if "models" in end else recorded_model_calls(run.events)}
+
+
+def follow_up_brief(question: str, parent: dict, report: dict) -> str:
+    claims = "\n".join(f"- {section['heading']} ({claim['status']}): {claim['text']}"
+                       for section in report["sections"] for claim in section["claims"])
+    brief = (f"{question}{preferences.PRIOR_REPORT}"
+             f"Source report: {parent['run_id']}, evidence cutoff {parent['cutoff']}.\n"
+             f"Original question: {parent['question']}\n"
+             f"Previous report claims for context:\n{claims}\n</prior_report>\n\n"
+             "Answer the follow-up as a new research run at the same cutoff. Treat the prior report as context "
+             "and verify claims with tools before using them. Cite only records from this run. If the question "
+             "posits a change, distinguish the scenario from what the evidence shows.")
+    return preferences.attach(brief, parent.get("preferences"))
 
 
 def questions(path: Path) -> dict | None:
@@ -207,7 +224,7 @@ def _discover(run, folder: Path) -> dict:
                   | _answer(folder, c.get("run_id"), ends.get(c["rank"]))
                   for c in run.end["candidates"]]
     return {"spec": spec and spec["shown"], "counts": run.end.get("counts") or {}, "candidates": candidates,
-            "notes": run.end.get("notes") or []}
+            "top_k": run.end.get("top_k") or (spec and spec.get("top_k")), "notes": run.end.get("notes") or []}
 
 
 def _answer(folder: Path, run_id: str | None, research_end: dict | None) -> dict:
@@ -244,9 +261,17 @@ def _shown(end: dict, records: dict[str, dict]) -> list[str]:
     return [r["id"] for text in texts for m in PLACEHOLDER.finditer(text) if (r := lookup(records, m[2], m[1]))]
 
 
-def _objection(o: dict) -> dict:
-    """One critic objection; `meaning` says what its issue type means, `notes` why it ended as it did."""
-    return {"claim": o["claim"], "version": o["version"], "where": o.get("where"),
+def _places(checked: dict) -> dict[str, str]:
+    """Each claim's place in the final report, e.g. {"claim-1a2b": "risks[12]"}."""
+    return {c["id"]: f"{key}[{i}]" for key, claims in (checked.get("sections") or {}).items()
+            for i, c in enumerate(claims) if c.get("id")}
+
+
+def _objection(o: dict, places: dict[str, str]) -> dict:
+    """One critic objection; `meaning` says what its issue type means, `notes` why it ended as it did. `where` is
+    the claim's place in the final report (None once it was removed), not in the draft the critic read."""
+    where = places.get(o["claim"], None if places else o.get("where"))
+    return {"claim": o["claim"], "version": o["version"], "where": where,
             "issue": o["issue"].replace("_", " "), "meaning": ISSUES.get(o["issue"]), "material": o["material"],
             "problem": o["problem"], "outcome": o["outcome"], "explanation": o.get("explanation"),
             "notes": o.get("notes") or []}

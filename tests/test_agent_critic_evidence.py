@@ -77,8 +77,13 @@ def test_a_missing_risk_needs_a_new_risks_claim_and_a_tool_record(tmp_path, answ
     ("Revenue growth will reach 30% every year.", "revenue growth"),
     ("The bull case expects revenue growth of 25%.", "revenue growth"),
     ("Operating margin will expand by 15 percentage points.", "operating-margin change"),
+    ("Operating margin will decline by 3 pp.", "operating-margin change"),
+    ("Revenue growth will reach 8% and gross margin will be 40%.", None),
+    ("Operating margin will expand by 3 pp, supporting a 35% payout ratio.", None),
+    ("There is a 40% chance of revenue growth.", None),
+    ("Revenue growth will reach 8%, while operating margin will expand by 9 pp.", "operating-margin change"),
 ])
-def test_host_critic_flags_overoptimistic_base_rate_claims(text, metric):
+def test_host_critic_checks_the_percentage_for_the_forecast_metric(text, metric):
     record = {
         "id": "base-rates-test",
         "kind": "calc",
@@ -92,6 +97,9 @@ def test_host_critic_flags_overoptimistic_base_rate_claims(text, metric):
                          materiality="central", id="claim-bull", version=1)
     report = CheckedReport(sections={"bull_case": [claim]}, limitations=[], flags=[], sources=[record["id"]])
     objections = base_rate_misleading_certainty(report, {record["id"]: record})
+    if metric is None:
+        assert not objections
+        return
     assert len(objections) == 1
     assert objections[0].issue == "misleading_certainty"
     assert metric in objections[0].problem

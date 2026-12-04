@@ -116,31 +116,46 @@ def direction_forecast(
     learning_rate: float,
     max_iterations: int,
 ) -> Outcome:
-    """Regularised logistic pooled only over one series's rolling windows; ties are no signal."""
+    """Fit on known forward returns and forecast from the latest close."""
     if len(stock) != len(benchmark) or horizon < 1:
         return Outcome(None, "Direction inputs are not aligned.")
-    rows, labels = [], []
-    for index in range(60, len(stock) - horizon):
-        if min(stock[index], stock[index + horizon], benchmark[index], benchmark[index + horizon]) <= 0:
-            continue
+
+    def features(index: int) -> list[float] | None:
+        if any(min(stock[i], benchmark[i]) <= 0 for i in (index, index - 5, index - 60)):
+            return None
         stock_return = stock[index] / stock[index - 60] - 1
         benchmark_return = benchmark[index] / benchmark[index - 60] - 1
-        long_momentum = (stock[index] / stock[index - 60] - benchmark[index] / benchmark[index - 60])
+        long_momentum = stock[index] / stock[index - 60] - benchmark[index] / benchmark[index - 60]
         short_relative = stock[index] / stock[index - 5] - benchmark[index] / benchmark[index - 5]
         recent = [stock[i] / stock[i - 1] - benchmark[i] / benchmark[i - 1]
                   for i in range(index - 20, index) if stock[i - 1] > 0 and benchmark[i - 1] > 0]
         volatility = statistics.pstdev(recent) if len(recent) >= 2 else 0.0
-        ma = statistics.fmean(stock[index - 20:index]) if index >= 20 else stock[index]
-        ma_distance = stock[index] / ma - 1
+        ma = statistics.fmean(stock[index - 20:index])
+        if ma <= 0:
+            return None
+        return [stock_return - benchmark_return, short_relative, long_momentum, volatility, stock[index] / ma - 1]
+
+    rows, labels = [], []
+    for index in range(60, len(stock) - horizon):
+        row = features(index)
+        if row is None or min(stock[index + horizon], benchmark[index + horizon]) <= 0:
+            continue
         forward = stock[index + horizon] / stock[index] - benchmark[index + horizon] / benchmark[index]
-        rows.append([stock_return - benchmark_return, short_relative, long_momentum, volatility, ma_distance])
+        rows.append(row)
         labels.append(1.0 if forward > 0 else 0.0)
     if len(rows) < min_observations:
         return Outcome(None, f"Direction forecast needs {min_observations} observations; found {len(rows)}.")
+    latest = features(len(stock) - 1)
+    if latest is None:
+        return Outcome(None, "Direction forecast needs valid closes for the latest features.")
 
     means = [statistics.fmean(row[column] for row in rows) for column in range(5)]
     scales = [statistics.pstdev([row[column] for row in rows]) or 1.0 for column in range(5)]
-    x = [[(row[column] - means[column]) / scales[column] for column in range(5)] for row in rows]
+
+    def normalize(row: list[float]) -> list[float]:
+        return [(row[column] - means[column]) / scales[column] for column in range(5)]
+
+    x = [normalize(row) for row in rows]
 
     def fit(train_x: list[list[float]], train_y: list[float]) -> list[float]:
         weights = [0.0] * 6
@@ -162,8 +177,8 @@ def direction_forecast(
                 break
         return weights
 
-    weights = fit(x[:-1], labels[:-1])
-    current = [1.0] + x[-1]
+    weights = fit(x, labels)
+    current = [1.0] + normalize(latest)
     probability = _sigmoid(sum(weight * value for weight, value in zip(weights, current, strict=True)))
     base_rate = _mean(labels)
 
@@ -231,13 +246,18 @@ class ShortlistRisk:
     correlations: dict[tuple[str, str], float]
     equal_weight_volatility: float
     parts_volatility: dict[str, float]
-    selloff_basket_drawdown: float | None
+    # Worst basket return over a window in which SPY fell by the selloff drop; None if SPY had no such window.
+    selloff_basket_return: float | None
+    selloff_windows: int
 
 
 def shortlist_risk(
     aligned: dict[str, dict[str, float]],
     benchmark: dict[str, float] | None,
     periods_per_year: int,
+    *,
+    selloff_days: int,
+    selloff_drop: float,
 ) -> Outcome:
     """Correlations and equal-weight basket risk over a shared trading-date window."""
     tickers = sorted(aligned)
@@ -271,26 +291,19 @@ def shortlist_risk(
     basket_vol = statistics.pstdev(basket) * math.sqrt(periods_per_year) if len(basket) >= 2 else 0.0
     parts = {ticker: statistics.pstdev(rows) * math.sqrt(periods_per_year)
              for ticker, rows in return_rows.items()}
-    selloff = None
+    selloff, selloff_windows = None, 0
     if benchmark:
         bench_values = [benchmark[day] for day in dates]
         bench_returns = [b / a - 1 for a, b in zip(bench_values, bench_values[1:], strict=False) if a > 0]
-        basket_values = [1.0]
-        for value in basket:
-            basket_values.append(basket_values[-1] * (1 + value))
-        worst = 0.0
-        peak = basket_values[0]
-        for value in basket_values:
-            peak = max(peak, value)
-            worst = min(worst, value / peak - 1)
-        # Report a drawdown for the basket on windows in which SPY fell at least 10%; fallback to basket history.
-        selloff_windows = []
-        horizon = min(20, len(bench_returns))
-        for index in range(len(bench_returns) - horizon + 1):
-            market_move = 1.0
-            for value in bench_returns[index:index + horizon]:
-                market_move *= 1 + value
-            if market_move - 1 <= -0.10:
-                selloff_windows.append(index)
-        selloff = worst if selloff_windows else worst
-    return Outcome(ShortlistRisk(len(tickers), len(dates), correlations, basket_vol, parts, selloff))
+        basket_moves = []
+        for index in range(min(len(bench_returns), len(basket)) - selloff_days + 1):
+            market_move, basket_move = 1.0, 1.0
+            for bench_day, basket_day in zip(bench_returns[index:index + selloff_days],
+                                             basket[index:index + selloff_days], strict=True):
+                market_move *= 1 + bench_day
+                basket_move *= 1 + basket_day
+            if market_move - 1 <= selloff_drop:
+                basket_moves.append(basket_move - 1)
+        selloff_windows = len(basket_moves)
+        selloff = min(basket_moves) if basket_moves else None
+    return Outcome(ShortlistRisk(len(tickers), len(dates), correlations, basket_vol, parts, selloff, selloff_windows))

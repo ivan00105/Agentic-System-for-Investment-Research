@@ -90,9 +90,12 @@ class RiskForecast:
 
 def _earnings_jump(closes: list[float], dates: list[str], earnings_dates: set[str]) -> float | None:
     jumps = []
-    for index, day in enumerate(dates):
-        if day in earnings_dates and index > 0 and closes[index - 1] > 0 and closes[index] > 0:
-            jumps.append(abs(closes[index] / closes[index - 1] - 1))
+    for day in earnings_dates:
+        # Close before the 8-K's day to close after it: results come before the open or after the close.
+        before = next((i for i in range(len(dates) - 1, -1, -1) if dates[i] < day), None)
+        after = next((i for i, d in enumerate(dates) if d > day), None)
+        if before is not None and after is not None and closes[before] > 0 and closes[after] > 0:
+            jumps.append(abs(closes[after] / closes[before] - 1))
     return statistics.median(jumps) if jumps else None
 
 
@@ -270,7 +273,8 @@ def walk_forward_coverage(
     scores: list[float] = []
     total, covered = 0, 0
     for year in years:
-        test_start = next(index for index, date in enumerate(dates) if date[:4] == year)
+        year_indexes = [index for index, date in enumerate(dates) if date[:4] == year]
+        test_start, test_end = year_indexes[0], year_indexes[-1]
         if test_start == 0:
             continue
         training_own, _ = _forward_returns(closes[:test_start], benchmark[:test_start], horizon)
@@ -284,13 +288,15 @@ def walk_forward_coverage(
             learning_rate=conformal_learning_rate,
         )
         year_total, year_covered = 0, 0
-        for index in range(test_start, len(closes) - horizon):
+        # Stop at the year's last session so a window is counted once, in the year it starts.
+        for index in range(test_start, min(test_end + 1, len(closes) - horizon)):
             if min(closes[index], closes[index + horizon], benchmark[index], benchmark[index + horizon]) <= 0:
                 continue
             actual = closes[index + horizon] / closes[index] - 1
             year_total += 1
             year_covered += int(low <= actual <= high)
-            scores.append(_interval_score(actual, low, high, quantile_high - quantile_low))
+            # alpha is the miss rate the interval allows (0.2 for an 80% range).
+            scores.append(_interval_score(actual, low, high, 1 - (quantile_high - quantile_low)))
         if year_total:
             yearly[year] = (year_total, year_covered, year_covered / year_total)
             total += year_total
@@ -358,14 +364,14 @@ def _down_beta(stock: list[float], benchmark: list[float]) -> float | None:
 
 
 def _worst_selloff_relative_return(stock: list[float], benchmark: list[float], horizon: int) -> float | None:
-    _, relative = _forward_returns(stock, benchmark, horizon)
     selloffs = []
     for index in range(len(benchmark) - horizon):
         if benchmark[index] > 0 and benchmark[index + horizon] > 0:
             market_return = benchmark[index + horizon] / benchmark[index] - 1
             if market_return <= -0.10 and index < len(stock) - horizon and stock[index] > 0 and stock[index + horizon] > 0:
                 selloffs.append(stock[index + horizon] / stock[index] - 1 - market_return)
-    return min(selloffs) if selloffs else (min(relative) if relative else None)
+    # None when SPY never fell 10% in a window: the worst ordinary relative return is not a "selloff" figure.
+    return min(selloffs) if selloffs else None
 
 
 def forecast(

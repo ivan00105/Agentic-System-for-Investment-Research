@@ -91,11 +91,16 @@ def _text(event: dict, seen: Seen) -> str | None:
         return f"{event['term']}: " + (f"set to {event['answer']!r}" if event["answer"] else
                                        "proposal accepted" if event["answer"] == "" else "assumed (no answer)")
     if kind == "candidate":
-        return f"candidate {event['rank']} {event['name']}: check {event['verdict']}"
+        lines = event.get("lines") or []
+        shown = [x["text"] for x in lines if x["state"] != "pass"] or [x["text"] for x in lines]
+        more = f" (+{len(shown) - 2} more)" if len(shown) > 2 else ""
+        why = "; ".join(shown[:2]) + more if shown else "no filters to check, so every company passes"
+        return f"candidate {event['rank']} {event['name']}: check {event['verdict']} ({why})"
     if kind == "research_start":
         return f"researching candidate {event['rank']} {event['name']}"
     if kind == "research_end":
-        return f"research of candidate {event['rank']} {event['status']} (trace {event['trace']})"
+        message = f"research of candidate {event['rank']} {event['status']}"
+        return message + (f" (trace {event['trace']})" if event.get("trace") else "")
     if kind == "injected":
         return f"injected {event['defect']}: {event['change']}"
     if kind in ("self_review", "stopped_at_limit", "cancelled", "error"):

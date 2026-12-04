@@ -69,9 +69,9 @@ def _doubt(metric: str, value: Decimal, entries: dict) -> str | None:
 
 def implausible(metric: str, value: Decimal) -> str | None:
     """Why a margin can't be taken at face value, or None. Discover's acceptance test uses it too."""
-    if metric.endswith("_margin") and value > config.SCREEN_MAX_MARGIN:
-        return (f"{value:,.0%} is above {config.SCREEN_MAX_MARGIN:.0%}: income beyond revenue (gains, other income) "
-                "or revenue under a tag that isn't read")
+    if metric.endswith("_margin") and value >= config.SCREEN_MAX_MARGIN:
+        return (f"{value:,.0%} is at or above {config.SCREEN_MAX_MARGIN:.0%}: income as large as revenue or larger "
+                "(gains, other income, a mis-tagged value) or revenue under a tag that isn't read")
     return None
 
 

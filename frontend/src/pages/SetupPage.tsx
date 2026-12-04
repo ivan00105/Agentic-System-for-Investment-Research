@@ -31,6 +31,7 @@ export function SetupPage() {
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [testing, setTesting] = useState<string | null>(null)
+  const [routeWarnings, setRouteWarnings] = useState<string[]>([])
   const [testError, setTestError] = useState('')
   useEffect(() => {
     let alive = true
@@ -39,7 +40,7 @@ export function SetupPage() {
       .catch(() => {if (alive) setError('Setup status is unavailable. Check that the local server is running, then retry.')})
     api.config().then(c => {
       if (!alive) return
-      setSources(c.model_sources ?? []); setAgentModels(c.default_agent_models ?? {})
+      setSources(c.model_sources ?? []); setAgentModels(c.default_agent_models ?? {}); setRouteWarnings(c.route_warnings ?? [])
     }).catch(() => { if (alive) { setSources([]); setAgentModels({}) } })
     return () => {alive = false}
   }, [attempt])
@@ -53,7 +54,7 @@ export function SetupPage() {
     setSavingModels(true); setTestError(''); setSavedNotice('')
     try {
       const res = await setupApi.saveModelPreferences({default_source: sourceId})
-      setKinds(res.kinds); setSources(res.model_sources ?? []); setAgentModels(res.default_agent_models ?? {})
+      setKinds(res.kinds); setSources(res.model_sources ?? []); setAgentModels(res.default_agent_models ?? {}); setRouteWarnings(res.route_warnings ?? [])
       setSavedNotice('Default model saved.')
     } catch (err) { setTestError(`Could not save model preference: ${(err as Error).message}`) }
     finally { setSavingModels(false) }
@@ -63,7 +64,7 @@ export function SetupPage() {
     try {
       const payload = Object.fromEntries(AGENT_ROLES.map(r => [r.key, agentModels[r.key] ?? '']))
       const res = await setupApi.saveModelPreferences({agent_models: payload})
-      setKinds(res.kinds); setSources(res.model_sources ?? []); setAgentModels(res.default_agent_models ?? {})
+      setKinds(res.kinds); setSources(res.model_sources ?? []); setAgentModels(res.default_agent_models ?? {}); setRouteWarnings(res.route_warnings ?? [])
       setSavedNotice('Per-agent defaults saved.')
     } catch (err) { setTestError(`Could not save model preferences: ${(err as Error).message}`) }
     finally { setSavingModels(false) }
@@ -78,6 +79,7 @@ export function SetupPage() {
         <p className={notReady.length ? 'configuration-note setup-summary' : 'notice setup-summary'}>{notReady.length
           ? <>Not ready yet: {notReady.map(kind => kind.label).join(', ')}. Set the variables shown on {notReady.length === 1 ? 'that card' : 'those cards'} in <code>.env</code>, then restart the server.</>
           : 'Every kind of data has an active provider.'}</p>
+        {!!routeWarnings.length && <ul className="notice warning">{routeWarnings.map(w => <li key={w}>{w}</li>)}</ul>}
         {testError && <div className="notice error" role="alert">{testError}</div>}
         <div className="connection-grid">{kinds.map(kind => <KindCard key={kind.kind} kind={kind} testing={testing} saving={savingModels} savedNotice={savedNotice} sources={sources} agentModels={agentModels} onAgentModelChange={(role, source) => { setSavedNotice(''); setAgentModels(m => ({...m, [role]: source})) }} onSaveAgents={() => void saveAgentDefaults()} onSetDefault={id => void setDefaultSource(id)} onTest={name => void test(name)} />)}</div>
       </>}

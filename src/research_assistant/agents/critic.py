@@ -1,5 +1,6 @@
 """The critic and the revision loop, evaluation condition D (REFERENCE §3, §7): condition C's analyst team, then
-up to config.AGENT_CRITIC_ROUNDS reviews by a critic, the same loop with read-only tools plus verify_against_filing.
+up to config.AGENT_CRITIC_ROUNDS reviews by a critic: the same loop with every registry tool except screen, all of
+which only read or recompute.
 
 The critic hands in objections, each tied to a claim ID and version. The coordinator routes each to the analyst that
 owns the claim (a follow-up through ask_<role>, which continues that analyst's conversation) and answers with a
@@ -37,11 +38,23 @@ SUBMIT_REVISION = Finish("submit_revision", "Hand in the revised report, every s
                          "record IDs it rests on.", Revision)
 
 
+_PERCENT = r"(?P<value>[+-]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+))"
+_FORECAST = r"(?:(?:will|would|could|may|should|is (?:expected|projected) to)\s+)?"
+_BASE_RATE_METRICS = (
+    ("growth", "revenue growth", "%", re.compile(
+        rf"\brevenue(?: growth\s+(?:of|at|{_FORECAST}(?:reach|be|exceed))|\s+{_FORECAST}"
+        rf"(?:(?P<down>fall|decline|drop)|grow|increase|rise)(?:\s+by)?)\s+(?:about\s+)?{_PERCENT}\s*%",
+        re.IGNORECASE)),
+    ("margin_change", "operating-margin change", " pp", re.compile(
+        rf"\boperating margins?\s+(?:change of|{_FORECAST}(?:(?P<down>fall|decline|drop|narrow|compress)|"
+        rf"change|expand|improve|widen|rise|increase)(?:\s+by)?)\s+(?:about\s+)?{_PERCENT}\s*(?:pp\b|percentage points?\b)",
+        re.IGNORECASE)),
+)
+
+
 def base_rate_misleading_certainty(report: CheckedReport, records: dict) -> list[Objection]:
-    """Host-owned Phase 6 check (PROJECT_GUIDE §6, REFERENCE §6): flag growth/margin forecasts outside base_rates."""
+    """Flag figures directly stated as revenue growth or operating-margin change against their cited base rates."""
     objections = []
-    number = re.compile(r"(?<![\w.])([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:\s*)(?:%|percentage points?|pp\b)",
-                        re.IGNORECASE)
     for claims in report.sections.values():
         for claim in claims:
             base_record = next((records[cid] for cid in claim.citations
@@ -49,31 +62,27 @@ def base_rate_misleading_certainty(report: CheckedReport, records: dict) -> list
             if base_record is None:
                 continue
             data = base_record.get("data") or {}
-            text = claim.text.lower()
-            matches = [Decimal(match) / Decimal(100) for match in number.findall(claim.text)
-                       if match]
-            if not matches:
-                continue
-            outside = []
-            if "growth" in text or ("revenue" in text and "margin" not in text):
-                band = data.get("growth") or {}
-                outside.extend((value, "revenue growth", band, "growth") for value in matches
-                               if _outside_band(value, band))
-            if "margin" in text and re.search(r"change|expan|improv|widen|narrow|compress|declin|grow|drop",
-                                              text):
-                band = data.get("margin_change") or {}
-                outside.extend((value, "operating-margin change", band, "margin") for value in matches
-                               if _outside_band(value, band))
-            if outside:
-                value, metric, band, kind = outside[0]
-                p10, p90 = band.get("p10"), band.get("p90")
-                detail = (f"{metric} claim of {value:.2%} is outside the comparable base-rate band "
-                          f"{Decimal(str(p10)):.2%} to {Decimal(str(p90)):.2%}; presenting it as certain is misleading.")
-                objections.append(Objection(
-                    claim=claim.id, issue="misleading_certainty", material=True, problem=detail,
-                    evidence=[base_record["id"]],
-                    requested_check=f"Recheck the {kind} claim against get_base_rates calc {base_record['id']}.",
-                ))
+            for kind, metric, unit, pattern in _BASE_RATE_METRICS:
+                band = data.get(kind) or {}
+                for match in pattern.finditer(claim.text):
+                    value = Decimal(match["value"].replace(",", "")) / 100
+                    if match["down"]:
+                        value = -abs(value)
+                    if not _outside_band(value, band):
+                        continue
+                    low, high = (Decimal(str(band[key])) for key in ("p10", "p90"))
+                    detail = (f"{metric} claim of {value * 100:.2f}{unit} is outside the comparable base-rate band "
+                              f"{low * 100:.2f}{unit} to {high * 100:.2f}{unit}; "
+                              "presenting it as certain is misleading.")
+                    objections.append(Objection(
+                        claim=claim.id, issue="misleading_certainty", material=True, problem=detail,
+                        evidence=[base_record["id"]],
+                        requested_check=f"Recheck the {metric} claim against get_base_rates calc {base_record['id']}.",
+                    ))
+                    break
+                else:
+                    continue
+                break
     return objections
 
 

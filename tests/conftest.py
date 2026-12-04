@@ -4,7 +4,7 @@ from fake_llm import FakeClient
 from fastapi.testclient import TestClient
 from sec_files import make_context
 
-from research_assistant import cli
+from research_assistant import cli, config
 from research_assistant.api import create_app
 from research_assistant.data import fx_frankfurter
 
@@ -23,6 +23,13 @@ def isolate_configuration(monkeypatch):
         # Track absent keys too: load_dotenv writes directly into os.environ.
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name)
+
+
+@pytest.fixture(autouse=True)
+def one_worker(monkeypatch):
+    """Scripted models answer in a fixed order, so tool calls and Discover picks run one at a time, as before
+    config.AGENT_WORKERS existed; tests of the parallel path set their own count."""
+    monkeypatch.setattr(config, "AGENT_WORKERS", 1)
 
 
 @pytest.fixture(autouse=True)

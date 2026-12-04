@@ -24,6 +24,7 @@ ERROR = openai.APIConnectionError(request=httpx.Request("POST", "https://example
 MEMBERS = {"AAPL": "0000320193", "MSFT": "0000789019", "NVDA": "0001045810", "GOOGL": "0001652044",
            "GOOG": "0001652044", "JPM": "0000019617"}
 LARGE = {"term": "large", "definition": "revenue of at least $10 billion", "question": "What revenue counts as large?"}
+IS_LARGE = {"metric": "revenue", "op": ">=", "value": 1e10}
 
 
 @pytest.fixture
@@ -58,7 +59,7 @@ def test_candidates_failing_the_10k_check_are_replaced_and_the_pick_is_researche
     asked = []
     result, client, events = find(
         tmp_path, declared,
-        spec(filters=[{"metric": "operating_margin", "op": ">", "value": 0.25}], top_k=1, terms=[LARGE]),
+        spec(filters=[{"metric": "operating_margin", "op": ">", "value": 0.25}, IS_LARGE], top_k=1, terms=[LARGE]),
         *research("AAPL", "0000320193"), ask=lambda term: asked.append(term.term) or "")
     assert result.status == "finished" and asked == ["large"]
     assert result.counts == {"screened": 5, "eligible": 4, "ranked": 4, "checked": 4, "rejected": 3,
@@ -138,28 +139,30 @@ def test_the_research_limit_returns_fewer_and_says_why(tmp_path, declared):
                         ERROR, replacements=0)
     assert result.counts["researched"] == 1 and result.counts["returned"] == 0
     assert any(n.startswith("Stopped at the research limit: 1 research runs") for n in result.notes)
-    assert "No candidate passed." in result.markdown
+    assert "The shortlist is empty." in result.markdown
 
 
 def test_an_answer_revises_the_spec_and_unasked_terms_stay_assumed(tmp_path, declared):
     cheap = {"term": "cheap", "definition": "P/E below 20", "question": "What P/E is cheap?"}
-    revised = spec(filters=[{"metric": "operating_margin", "op": ">", "value": 5}],
+    revised = spec(filters=[{"metric": "operating_margin", "op": ">", "value": 5}, IS_LARGE],
                    price_checks=[{"metric": "pe", "op": "<", "value": 15}],
                    terms=[cheap | {"definition": "P/E below 15"}, LARGE])
     answers = {"cheap": "P/E below 15", "large": None}
-    result, client, events = find(tmp_path, declared, spec(terms=[cheap, LARGE]), revised,
+    first = spec(filters=[IS_LARGE], price_checks=[{"metric": "pe", "op": "<", "value": 20}], terms=[cheap, LARGE])
+    result, client, events = find(tmp_path, declared, first, revised,
                                   ask=lambda term: answers[term.term])
     assert result.interpretation.sources == {"cheap": "user", "large": "assumed"}
     assert "- cheap: P/E below 15" in client.requests[1]["messages"][-1]["content"]
     assert [e["answer"] for e in events if e["kind"] == "clarify"] == ["P/E below 15", None]
     assert result.counts["eligible"] == 0 and result.counts["returned"] == 0
-    assert any(n.startswith("Every ranked candidate was checked: 0 of the 3") for n in result.notes)
+    assert any(n.startswith("Every ranked candidate was checked. The shortlist contains 0 of the 3") for n in result.notes)
     assert '"large" read as: revenue of at least $10 billion (assumed: not confirmed by the user)' in result.markdown
 
 
 def test_a_term_the_user_defined_up_front_is_not_asked(tmp_path, declared):
     valuation = {"term": "reasonable valuation", "definition": "P/E below 40", "question": "What P/E?"}
     result, client, events = find(tmp_path, declared, spec(filters=[{"metric": "operating_margin", "op": ">", "value": 5}],
+                                                          price_checks=[{"metric": "pe", "op": "<", "value": 40}],
                                                           terms=[valuation]),
                                   ask=lambda term: pytest.fail("asked"), defined={"reasonable valuation": "P/E below 40"})
     assert "The user defined these terms:\n- reasonable valuation: P/E below 40" in client.requests[0]["messages"][1]["content"]
@@ -211,9 +214,26 @@ def test_a_margin_above_100_percent_is_unknown_but_still_cited(tmp_path):
         "0001829311", ["BMNR"], [Filter(metric="operating_margin", op=">", value=0.25)])
     (line,) = verdict.lines
     assert (verdict.state, line.state) == ("unknown", "unknown")
-    assert line.text == ("operating margin > 25.0%: unknown (7,288% is above 100%: income beyond revenue (gains, "
-                         "other income) or revenue under a tag that isn't read)")
+    assert line.text == ("operating margin > 25.0%: unknown (7,288% is at or above 100%: income as large as revenue "
+                         "or larger (gains, other income, a mis-tagged value) or revenue under a tag that isn't read)")
     assert context.records[line.ids[0]]["formula"] == "ratio"
+
+
+def test_a_rank_value_far_from_its_frame_value_is_flagged_not_rejected(tmp_path):
+    # Medline: the frame said $1.157T net income, its 10-K says $1.2B; it still passes net_income > 0.
+    filing = {"accn": "0000000001-25-000001", "form": "10-K", "filed": "2025-11-21", "start": "2024-09-01",
+              "end": "2025-08-31"}
+    facts = {"cik": 1, "entityName": "Medline", "facts": {"us-gaap": {
+        "NetIncomeLoss": {"units": {"USD": [filing | {"val": 1_200_000_000}]}}}}}
+    files = SecFiles({"/api/xbrl/companyfacts/CIK0000000001.json": httpx.Response(200, json=facts)})
+    context = make_context(tmp_path, files=files)
+    verdict = Acceptance(context, Trace.new(tmp_path / "traces")).check(
+        "0000000001", [], [Filter(metric="net_income", op=">", value=0)], "net_income")
+    assert verdict.state == "pass" and verdict.rank_value == 1_200_000_000
+    candidate = discover.Candidate(1, "0000000001", "Medline", [], {"net_income": "1157000000000"}, verdict)
+    discover._flag_rank_drift(candidate, "net_income")
+    assert "latest 10-K gives 1200000000" in verdict.lines[-1].text and verdict.state == "pass"
+    assert verdict.lines[-1].state == "warning" and "exceeds 25% of the frame value" in verdict.lines[-1].text
 
 
 def test_the_bundled_universe_is_declared_with_its_source():
@@ -255,7 +275,8 @@ def test_research_runs_with_no_claims_count_as_failed(tmp_path, declared):
 
 def test_a_spec_edited_directly_is_used_as_it_is_without_a_model_call(tmp_path, declared):
     cheap = {"term": "cheap", "definition": "P/E below 20", "question": "What P/E is cheap?"}
-    draft = {"rank_by": "operating_margin", "terms": [cheap, LARGE]}
+    draft = {"rank_by": "operating_margin", "filters": [IS_LARGE], "price_checks": [{"metric": "pe", "op": "<", "value": 20}],
+             "terms": [cheap, LARGE]}
     seen = []
 
     def edit(spec):

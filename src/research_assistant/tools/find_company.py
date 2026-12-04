@@ -16,6 +16,10 @@ def run(args: FindCompanyInput, context: ToolContext) -> ToolResult:
         return ToolResult(status="not_found", source="SEC company tickers", warnings=[
             f"No SEC filer matches {args.query!r}. Try the exact ticker or the legal name."])
     warnings = []
+    if context.historical:
+        # SEC's ticker list is today's: SEC has no dated copy, so a ticker or name may have meant another company then.
+        warnings.append(f"Ticker and name matches use SEC's list as of today, not as of {context.cutoff:%Y-%m-%d}; "
+                        "check the company's name and CIK before relying on a ticker.")
     if total > len(matches):
         warnings.append(f"{total} companies match; showing the best {len(matches)}. Use a ticker or CIK to narrow it.")
     rows, ids = [], []

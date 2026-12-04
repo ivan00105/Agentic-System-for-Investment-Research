@@ -82,8 +82,8 @@ SCREEN_DEFAULT_TOP_K = 5
 # A calendar year's SEC frame is used once this many days have passed after 31 December: large
 # filers file their 10-K within 60-90 days, so earlier frames are mostly empty.
 SCREEN_FRAME_LAG_DAYS = 100
-# A margin above 100% can't come from sales alone (gains, other income, or a partial revenue tag), so the
-# screen and Discover's acceptance test flag it unknown instead of ranking or passing it.
+# A margin of 100% or more can't come from sales alone (gains, other income, a mis-tagged value or a partial revenue
+# tag), so the screen and Discover's acceptance test flag it unknown instead of ranking or passing it.
 SCREEN_MAX_MARGIN = 1.0
 # 52/53-week fiscal years end a few days off the month end, so inputs ending within a week are the same year.
 SCREEN_PERIOD_SLACK_DAYS = 7
@@ -139,7 +139,7 @@ OUTLOOK_CONFORMAL_LEARNING_RATE = 0.01
 # Append-only live outlook records are kept separately from frozen research traces.
 OUTLOOK_LIVE_LOG_NAME = "outlook_live.jsonl"
 OUTLOOK_LIVE_LOG_ENABLED = os.getenv("OUTLOOK_LIVE_LOG_ENABLED", "1").strip().lower() not in {"0", "false", "no"}
-# Local New York time. The live forecast is issued on an XNYS session this many minutes before 16:00 close.
+# Start issuing this many minutes before the XNYS session close, including short sessions.
 OUTLOOK_LOG_BEFORE_CLOSE_MINUTES = 30
 # The bundled list logged prospectively. It is intentionally a snapshot and this note stays visible.
 OUTLOOK_LIVE_UNIVERSE = "sp500_tech"
@@ -159,6 +159,9 @@ FACTOR_CACHE_MAX_AGE_DAYS = 30
 DIRECTION_MIN_OBSERVATIONS = 252
 FACTOR_MIN_OBSERVATIONS = 252
 SHORTLIST_MIN_OBSERVATIONS = 20
+# A shortlist "selloff" is SPY falling at least 10% over 20 sessions (about a month): a sharp market drop, not a dip.
+SHORTLIST_SELLOFF_DAYS = 20
+SHORTLIST_SELLOFF_DROP = -0.10
 # Ridge-style regularisation and gradient descent settings for the small in-repo logistic direction model.
 DIRECTION_REGULARIZATION = 0.01
 DIRECTION_LEARNING_RATE = 0.05
@@ -267,9 +270,15 @@ INSIDER_FETCH_WORKERS = 8
 # about 30 per analyst). A Check or Compare question needs roughly 8-20 calls. Reaching the guard asks
 # the model once for its best report or findings from what it has, marked "stopped at limit"; it never errors.
 AGENT_MAX_STEPS = 30
-# Condition B's self-review (REFERENCE §7): when the checker flags the draft, the flags go back to
-# the model this many times so it can fix them. They share the step guard above.
+# Self-review (REFERENCE §7): the first pass always runs and looks for the critic's issue types; a further pass runs
+# only while the checker still flags the draft. At most this many passes, sharing the step guard above.
 AGENT_SELF_REVIEW_PASSES = 1
+# Tool calls of one model step, and Discover picks, run at most this many at once: three covers the coordinator asking
+# its three analysts in one step and Discover's three default picks. 1 runs everything one at a time, as before.
+AGENT_WORKERS = 3
+# In-flight agent model requests across all clients and nested pools in this process. Bounds provider
+# contention independently of tool workers. A request waits for its turn and keeps the SDK retry policy.
+AGENT_MODEL_WORKERS = 3
 # Condition D's critic (REFERENCE §3): reviews of the report per run. After a review with a material objection the
 # coordinator revises the report and the critic reviews it again; it stops sooner once no material objection has a
 # feasible next action. A guard, not a target: more debate rounds can make results worse (Kaesberg et al. 2025).
@@ -304,6 +313,11 @@ DISCOVER_DEFAULT_TOP_K = 3
 # a few replacements", user-adjustable with --replacements). Candidates the deterministic check rejects cost no
 # model call and don't count. On reaching it the shortlist returns fewer picks and says why.
 DISCOVER_MAX_REPLACEMENTS = 3
+# A candidate whose ranking metric differs this much (as a fraction) between the SEC frame that ranked it and its
+# latest 10-K gets a flagged line, since frames can hold a wrong or restated value. The pick is kept, not rejected.
+# 25% is a judgement call, not measured: far above the few-percent change of an ordinary restatement, so only a
+# clearly different figure (wrong period, unit or restated base) is flagged.
+DISCOVER_RANK_DRIFT = 0.25
 # The set-up of a Research or Check run started from the web page, unless Advanced options pick another: D, the
 # analyst team with its critic, is the full design.
 WEB_RESEARCH_CONDITION = "D"

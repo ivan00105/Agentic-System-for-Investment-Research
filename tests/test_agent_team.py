@@ -76,6 +76,14 @@ def run(tmp_path, *script):
     return result, client, events
 
 
+def test_single_and_team_have_the_same_underlying_tools():
+    from research_assistant.agents.loop import toolset
+    from research_assistant.agents.roles import ANALYSTS, COORDINATOR, SINGLE
+
+    team_tools = set().union(*(toolset(role.tools) for role in (COORDINATOR, *ANALYSTS)))
+    assert set(toolset(SINGLE.tools)) == team_tools
+
+
 def test_the_coordinator_asks_analysts_and_merges_their_findings(tmp_path):
     result, client, events = run(
         tmp_path, PLAN, calls(("find_company", {"query": "AAPL"})),

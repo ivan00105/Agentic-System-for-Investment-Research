@@ -150,11 +150,11 @@ def _recompute_event_market_view(calc: dict, run: SavedRun) -> ToolResult:
     ordered = sorted(rows)
     moves = []
     for filing_date in dates:
-        index = next((i for i, day in enumerate(ordered) if day >= filing_date), None)
-        if index is not None and index > 0:
-            prior, current = ordered[index - 1], ordered[index]
-            if rows[prior] != 0:
-                moves.append(abs(rows[current] / rows[prior] - 1))
+        # As the live tool: last close before the filing day to first close after it.
+        before = next((d for d in reversed(ordered) if d < filing_date), None)
+        after = next((d for d in ordered if d > filing_date), None)
+        if before is not None and after is not None and rows[before] != 0:
+            moves.append(abs(rows[after] / rows[before] - 1))
     if not moves:
         return ToolResult(status="unavailable", source="events",
                           warnings=["No frozen filing-day closes could be matched."])

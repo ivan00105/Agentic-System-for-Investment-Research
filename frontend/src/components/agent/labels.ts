@@ -16,10 +16,11 @@ export const STATUS: Record<string, string> = {
 }
 export const tone = (status: string) => ['cited', 'finished', 'pass', 'picked'].includes(status) ? 'green' : ['abstained', 'none found', 'running', 'waiting'].includes(status) ? '' : 'amber'
 const count = (n: number, word: string) => n ? `${n} ${word}${n === 1 ? '' : 's'}` : ''
-// The runs a Discover run started, as History counts them: "3 picks · 1 comparison".
+// History groups picks, comparisons and follow-ups under the source run.
 export const childCount = (children: AgentRunSummary[]) => {
   const picks = children.filter(c => c.kind === 'pick').length
-  return [count(picks, 'pick'), count(children.length - picks, 'comparison')].filter(Boolean).join(' · ')
+  const followUps = children.filter(c => c.kind === 'follow-up').length
+  return [count(picks, 'pick'), count(children.length - picks - followUps, 'comparison'), count(followUps, 'follow-up')].filter(Boolean).join(' · ')
 }
 export const clock = (at: string) => new Date(at).toISOString().slice(11, 19) + ' UTC'
 
@@ -29,6 +30,6 @@ export const ROLES: Record<string, string> = {
 }
 export const ROLE_JOBS: Record<string, string> = {
   coordinator: 'plans the work, asks the analysts and writes the report', fundamentals: 'reported figures, margins and growth',
-  filings: '10-K text and 8-K events', market: 'prices, returns and valuation', critic: 'checks the report against the evidence',
+  filings: '10-K text, 8-K events, insider trades and filing changes', market: 'prices, valuation, peers, macro and the outlook forecast', critic: 'checks the report against the evidence',
   screener: 'turns the request into a screen', host: 'screens and checks candidates without a model', single_agent: 'does all the research itself',
 }

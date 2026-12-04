@@ -1,7 +1,7 @@
 // An agent run's checked report, answer first: the answer and takeaways, key numbers and charts, the cases for and
 // against, risks, what the review changed, then limitations and sources folded away.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { outlookApi, stamp } from '../../api'
+import { outlookApi } from '../../api'
 import type { AgentReport as Report, OutlookRecord } from '../../api'
 import { Badge } from '../Badge'
 import { RecordPanel } from '../EvidencePanel'
@@ -68,6 +68,11 @@ function OutlookHorizon({records, onOpen}: {records: OutlookRecord[]; onOpen: (i
       {baseRate && ` (base rate ${outlookValue(baseRate)})`}
       {brierSkill && `; measured skill ${outlookValue(brierSkill)}`}
       {auc && `; AUC ${outlookValue(auc)}`}. Not a buy or sell signal.</p>}
+    {/* The tool leaves the probability out when there is no reliable edge. */}
+    {!direction && (baseRate || auc || brierSkill) && <p><strong>Direction:</strong> No reliable edge
+      {baseRate && ` (base rate ${outlookValue(baseRate)})`}
+      {brierSkill && `; measured skill ${outlookValue(brierSkill)}`}
+      {auc && `; AUC ${outlookValue(auc)}`}.</p>}
     <details>
       <summary>Details</summary>
       <ul>
@@ -110,6 +115,8 @@ export function AgentReport({runId, report}: {runId: string; report: Report}) {
     }
     return [...groups.entries()].sort(([left], [right]) => left - right).map(([, records]) => records)
   }, [report.outlook])
+  // Base rates, factors, strategy lab and shortlist risk carry no horizon, so they get a plain list.
+  const otherOutlook = (report.outlook ?? []).filter(record => outlookHorizon(record) == null)
   return <div className="report-layout"><div className="report-body agent-report">
     <section className="report-section summary-section">
       <div className="section-heading"><div className="section-label">THE ANSWER</div><Badge tone={tone(report.status)}>{report.status_label}</Badge></div>
@@ -133,6 +140,13 @@ export function AgentReport({runId, report}: {runId: string; report: Report}) {
         {' '}Check/Compare values are built by the host and cannot be edited in the agent report.</p>
       <div className="cases">
         {outlookGroups.map(records => <OutlookHorizon key={outlookHorizon(records[0])} records={records} onOpen={open} />)}
+        {otherOutlook.length > 0 && <div>
+          <div className="section-heading"><h3>Other host-made records</h3></div>
+          <ul>{otherOutlook.map(record => <li key={record.id}>
+            {record.ticker ? `${record.ticker} · ` : ''}{record.formula}: {outlookValue(record)}{' '}
+            <button type="button" className="text-button" onClick={() => open(record.id)}>Inspect record</button>
+          </li>)}</ul>
+        </div>}
       </div>
     </section>}
     <section className="report-section">
@@ -160,7 +174,6 @@ export function AgentReport({runId, report}: {runId: string; report: Report}) {
     {report.sources.length > 0 && <section className="report-section"><h2>Sources <span className="muted">{report.sources.length}</span></h2><SourcesList sources={report.sources} onOpen={open} /></section>}
     <section className="report-section"><details className="technical-details" open={level === 'professional'}><summary>Run details</summary>
       {totals && <p>{totals.model_calls} model calls · {totals.tool_calls} tool calls · {totals.total_tokens.toLocaleString('en-US')} tokens{totals.cached_tokens != null && ` (${totals.cached_tokens.toLocaleString('en-US')} cached)`}{totals.cost != null && ` · $${totals.cost.toFixed(2)}`}</p>}
-      <p>{report.model && `Model ${report.model}`}{report.cutoff && ` · evidence cutoff ${stamp(report.cutoff)}`}</p>
       <p className="mono">Run ID: {runId}</p>
     </details></section>
   </div><RecordPanel runId={runId} trail={trail} onOpen={id => setTrail(t => [...t, id])} onBack={() => setTrail(t => t.slice(0, -1))} onClose={close} /></div>

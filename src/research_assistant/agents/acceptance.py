@@ -49,6 +49,7 @@ class Line:
 class Verdict:
     state: str
     lines: list[Line]
+    rank_value: Decimal | None = None  # the ranking metric from the latest 10-K, not the SEC frame
 
 
 class Unknown(Exception):
@@ -66,11 +67,13 @@ class Acceptance:
                          result=result.model_dump(mode="json"), records=self.trace.new_records(self.context.records))
         return result
 
-    def check(self, cik: str, tickers: list[str], criteria: list) -> Verdict:
-        """`criteria` are the spec's filters and price checks (metric, op, value)."""
+    def check(self, cik: str, tickers: list[str], criteria: list, rank_by: str | None = None) -> Verdict:
+        """`criteria` are the spec's filters and price checks (metric, op, value). `rank_by` is also computed from
+        the filing, to show when it differs from the frame value that ranked the company."""
         self.cik, self.tickers, self.done = cik, tickers, {}
         self.facts, self.reasons, self.ends, self.missing, self.currency, self.converted = {}, {}, [], None, {}, {}
-        needed = sorted({leaf for c in criteria for leaf in _leaves(c.metric)} - {"prices", *INSIDER})
+        metrics = [c.metric for c in criteria] + ([rank_by] if rank_by else [])
+        needed = sorted({leaf for m in metrics for leaf in _leaves(m)} - {"prices", *INSIDER})
         if needed:
             result = self.call("get_financials", {"cik": cik, "metrics": needed, "years": 2})
             if result.status in ("ok", "partial"):
@@ -87,7 +90,15 @@ class Acceptance:
                 self.missing = f"get_financials came back {result.status}: {' '.join(result.warnings)}"
         lines = [self._line(c) for c in criteria]
         states = {line.state for line in lines}
-        return Verdict("fail" if "fail" in states else "unknown" if "unknown" in states else "pass", lines)
+        return Verdict("fail" if "fail" in states else "unknown" if "unknown" in states else "pass", lines,
+                       self._rank_value(rank_by) if rank_by else None)
+
+    def _rank_value(self, metric: str) -> Decimal | None:
+        try:
+            value = self.context.records[self._resolve(metric)].get("value")
+        except Unknown:
+            return None
+        return None if value is None else Decimal(str(value))
 
     def _line(self, criterion) -> Line:
         rule = threshold(criterion.metric, criterion.op, criterion.value)

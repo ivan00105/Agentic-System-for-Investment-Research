@@ -82,10 +82,12 @@ def test_delete_a_parent_alone_or_with_its_children(web):
 
 
 def test_a_run_still_going_cannot_be_deleted(web):
+    from research_assistant.agent_api import Pending
+
     saved_runs(web)
     runs = web.app.state.agent_runs
     with runs.lock:
-        runs.waiting[PICK] = None  # e.g. a pick still running under its Discover run
+        runs.waiting[PICK] = Pending()
     refused = web.delete(f"/api/agent-runs/{DISCOVER}?children=true")
     assert refused.status_code == 409 and "Cancel it" in refused.json()["error"]["message"]
     assert (web.traces / f"{DISCOVER}.jsonl").is_file() and (web.traces / f"{PICK}.jsonl").is_file()

@@ -4,8 +4,7 @@ from datetime import date, timedelta
 
 from pydantic import BaseModel, Field
 
-from ..data import sec_filings
-from ..data import events
+from ..data import companies, events, sec_filings
 from ..data.errors import DataError
 from .get_prices import GetPricesInput, run as get_prices
 from ..data.events import upcoming
@@ -77,20 +76,17 @@ def run(args: GetEventsInput, context: ToolContext) -> ToolResult:
 
     ids = list(dict.fromkeys([event.id for event in upcoming_events]))
     ids.extend([i for i in live_ids if i not in ids])
-    ids.extend([
-        record_id for record_id, record in context.records.items()
+    market_view_ids = [
+        record_id for record_id, record in context.records.copy().items()
         if record.get("kind") == "calc" and record.get("ticker") == ticker
         and record.get("formula") in ("typical_results_day_move", "option_implied_range")
-    ])
+    ]
+    ids.extend(market_view_ids)
     return ToolResult(
         status="ok" if upcoming_events or live_ids else "partial",
         data={"ticker": ticker,
               "events": [event.model_dump(mode="json") for event in upcoming_events],
-              "market_view_record_ids": [
-                  record_id for record_id, record in context.records.items()
-                  if record.get("kind") == "calc" and record.get("ticker") == ticker
-                  and record.get("formula") in ("typical_results_day_move", "option_implied_range")
-              ]},
+              "market_view_record_ids": market_view_ids},
         ids=ids,
         source="host event records",
         warnings=warnings,
@@ -99,8 +95,7 @@ def run(args: GetEventsInput, context: ToolContext) -> ToolResult:
 
 def _add_typical_results_move(ticker: str, earnings_dates: list[date], context: ToolContext,
                               warnings: list[str]) -> None:
-    cik = next((record.get("cik") for record in context.records.values()
-                if record.get("kind") == "company" and record.get("ticker") == ticker), None)
+    cik = _cik(ticker, context)
     if not cik:
         warnings.append("Typical results-day move unavailable: no company CIK.")
         return
@@ -123,11 +118,12 @@ def _add_typical_results_move(ticker: str, earnings_dates: list[date], context: 
     ordered = sorted(rows)
     moves = []
     for filing_date in dates:
-        index = next((i for i, day in enumerate(ordered) if day >= filing_date.isoformat()), None)
-        if index is not None and index > 0:
-            prior, current = ordered[index - 1], ordered[index]
-            if rows[prior] != 0:
-                moves.append(abs(rows[current] / rows[prior] - 1))
+        # Close before the filing day to close after it: results come before the open or after the close.
+        day = filing_date.isoformat()
+        prior = next((d for d in reversed(ordered) if d < day), None)
+        after = next((d for d in ordered if d > day), None)
+        if prior and after and rows[prior] != 0:
+            moves.append(abs(rows[after] / rows[prior] - 1))
     if not moves:
         warnings.append("Typical results-day move unavailable: no matched filing-day closes.")
         return
@@ -144,9 +140,23 @@ def _add_typical_results_move(ticker: str, earnings_dates: list[date], context: 
         "issued_at": context.cutoff.isoformat(),
         "inputs": {"prices": price["id"], "earnings_dates": [day.isoformat() for day in dates]},
         "status": "ok",
-        "notes": [f"Median absolute close-to-close move across {len(moves)} past 8-K results releases."],
+        "notes": [f"Median absolute move from the close before to the close after each of {len(moves)} past 8-K "
+                  "results releases."],
     }
     context.remember(record)
+
+
+def _cik(ticker: str, context: ToolContext) -> str | None:
+    """From a company record find_company froze, else SEC's ticker list."""
+    found = next((r.get("cik") for r in context.records.copy().values()
+                  if r.get("kind") == "company" and ticker in (r.get("tickers") or [])), None)
+    if found:
+        return found
+    key = companies.normalize_ticker(ticker)
+    try:
+        return next((c.cik for c in companies.listed_companies(context.sec).values() if key in c.tickers), None)
+    except DataError:
+        return None
 
 
 def _add_option_implied_range(ticker: str, earnings_dates: list[date], context: ToolContext,

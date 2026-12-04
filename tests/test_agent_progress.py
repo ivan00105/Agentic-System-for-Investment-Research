@@ -1,6 +1,7 @@
 """Progress lines: what each tool call did, and the page's timeline with one entry per model step."""
 from research_assistant.agents.progress import describe, timeline
-from research_assistant.agents.tool_lines import Seen
+from research_assistant.agents.tool_lines import TOOLS, Seen
+from research_assistant.tools.registry import TOOLS as REGISTRY
 
 AT = "2026-11-07T10:33:15+00:00"
 APPLE = {"id": "company-0000320193", "kind": "company", "cik": "0000320193", "name": "Apple Inc.", "tickers": ["AAPL"]}
@@ -156,3 +157,15 @@ def test_an_old_trace_still_renders():
     assert [d["text"] for d in entries[1]["details"]] == [
         'Company lookup: "AAPL" → OK, Apple Inc. (AAPL)', "Calculation: Ratio, AAPL, year ended 2024-09-28 → OK, 46.2%"]
     assert entries[0] == {"seq": 1, "at": None, "kind": "plan", "role": None, "text": "plan ready"}
+
+
+def test_every_registry_tool_has_a_plain_title():
+    assert set(REGISTRY) <= set(TOOLS)
+
+
+def test_a_candidate_line_says_why_the_check_came_out_as_it_did():
+    from research_assistant.agents.progress import describe
+    base = {"kind": "candidate", "rank": 1, "name": "ACME", "verdict": "unknown"}
+    lines = [{"state": "pass", "text": "revenue > $1: ok"}, {"state": "unknown", "text": "pe: no net income fact"}]
+    assert describe(base | {"lines": lines}).endswith("check unknown (pe: no net income fact)")
+    assert "no filters" in describe(base | {"verdict": "pass", "lines": []})

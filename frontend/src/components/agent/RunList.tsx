@@ -21,7 +21,7 @@ export function RunList({onOpen, recent, onSeeAll}: {onOpen: (id: string) => voi
   const shown = items && recent ? items.slice(0, recent) : items
   return <section className="report-section history agent-history">
     <div className="section-heading"><h2>{recent ? 'Recent runs' : 'Agent runs'}</h2><button className="secondary" onClick={refresh}>Refresh</button></div>
-    <p className="muted">{recent ? 'Reopen a saved run. Opening one never starts new research.' : 'Every agent run saved in data/traces, including runs started from the command line. A Discover run keeps its picks under it. Opening a run never starts new research.'}</p>
+    <p className="muted">{recent ? 'Reopen a saved run. Opening one never starts new research.' : 'Every agent run saved in data/traces, including runs started from the command line. Picks, comparisons and follow-ups are grouped with their source run. Opening a run never starts new research.'}</p>
     {!recent && <label className="history-filter">Show<select value={archived ? 'archived' : 'active'} onChange={e => { setItems(null); setArchived(e.target.value === 'archived') }}><option value="active">Active runs</option><option value="archived">Archived runs</option></select></label>}
     {error && <div className="notice error" role="alert">{error}</div>}
     {shown === null ? !error && <p role="status">Loading agent runs…</p> : shown.length === 0 ? <p>{archived ? 'No archived runs. Archive a run to keep it out of the main list; it still opens by its link.' : 'No agent runs yet. Ask a question above to start one.'}</p> : <div className="history-list">{shown.map(run => <article className="history-entry" key={run.run_id} data-run-id={run.run_id}>

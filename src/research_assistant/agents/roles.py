@@ -28,12 +28,12 @@ FUNDAMENTALS = Role("fundamentals", ("find_company", "get_financials", "get_base
                     "fiscal periods compare; can check a figure against the filing.")
 FILINGS = Role("filings", ("find_company", "read_filing_section", "list_filings", "get_filing_change_alerts", "get_events", "get_insider_trades"),
                "filings and events", "Reads 10-K sections (Item 1A risks, Item 7 management's discussion), recent 8-K "
-               "events and insiders' Form 4 purchases and sales, and attributes management's claims.")
+               "events, earnings and ex-dividend dates, filing-change alerts, insiders' Form 4 purchases and sales, and attributes management's claims.")
 MARKET = Role("market", ("find_company", "get_prices", "get_outlook", "get_base_rates", "get_factor_exposures",
                          "get_strategy_lab", "get_shortlist_risk", "get_financials", "calculate", "get_macro", "get_peers"),
               "market and valuation",
               "Price history, returns, volatility, drawdown, beta and Sharpe ratio, valuation (market cap, P/E, P/S, FCF "
-              "yield), returns against peers and the sector ETF, and rates, inflation and macro release dates.")
+              "yield), returns against peers and the sector ETF, rates, inflation and macro release dates, and the outlook: risk and direction forecasts, base rates, factor exposures and shortlist risk.")
 ANALYSTS = (FUNDAMENTALS, FILINGS, MARKET)
 
 # Condition D. The critic reads; every tool it has only looks data up or recomputes it (REFERENCE §2: read-only tools

@@ -27,7 +27,7 @@ def _rows(payload: dict, concept: sec_facts.Concept, cutoff: datetime) -> list[d
                 filed = row["filed"]
                 if sec_facts.available_at(datetime.fromisoformat(filed).date()) > cutoff:
                     continue
-                result.append({**row, "value": row["val"]})
+                result.append({**row, "value": row["val"], "accession": row.get("accn", row.get("accession", ""))})
             except (KeyError, TypeError, ValueError):
                 continue
     return result

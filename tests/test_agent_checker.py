@@ -135,3 +135,13 @@ def test_limitations_are_checked_and_render_lists_sources_and_flags():
     assert "1. `fact-aaa111` revenue = $416.2 billion, 2024-09-29 to 2025-09-27" in text
     assert "2. `chunk-0000320193-25-000079-1A-4` 10-K 0000320193-25-000079, 1A paragraph 4" in text
     assert "## Flags\n\n- limitations[1]: '3' is typed" in text
+
+
+
+def test_quant_record_prefixes_resolve_and_their_ids_are_not_typed_numbers():
+    prefixes = ("base-rates", "factor", "outlook", "outlook-direction", "strategy", "shortlist",
+                "event-results-move", "event-option-range", "filing-change")
+    records = {f"{prefix}-12abcd": {"id": f"{prefix}-12abcd", "kind": "calc"} for prefix in prefixes}
+    report = check(Draft(summary=[claim("Evidence from the outlook.", [f"{{{p}:12abcd}}" for p in prefixes])]), records)
+    assert report.sources == list(records) and not report.flags
+    assert typed_numbers(" ".join(records)) == []

@@ -4,7 +4,8 @@ from fake_llm import FakeClient, reply
 from test_agent_api import start, wait
 
 LARGE = {"term": "large", "definition": "revenue of at least $10 billion", "question": "What revenue counts as large?"}
-SPEC = reply(tool_calls=[("submit_screen_spec", {"rank_by": "operating_margin", "terms": [LARGE]})])
+IS_LARGE = {"metric": "revenue", "op": ">=", "value": 1e10}
+SPEC = reply(tool_calls=[("submit_screen_spec", {"rank_by": "operating_margin", "filters": [IS_LARGE], "terms": [LARGE]})])
 
 
 def waiting(web, run_id) -> dict:
@@ -18,7 +19,7 @@ def waiting(web, run_id) -> dict:
 
 def test_discover_waits_for_the_users_answers_with_the_draft_spec_in_view(web):
     web.model = FakeClient(SPEC, reply(tool_calls=[("submit_screen_spec", {
-        "rank_by": "operating_margin", "terms": [{**LARGE, "definition": "revenue of at least $100 billion"}]})]))
+        "rank_by": "operating_margin", "filters": [IS_LARGE], "terms": [{**LARGE, "definition": "revenue of at least $100 billion"}]})]))
     run_id = start(web, "Find large companies.", discover={"tickers": ["aapl", "MSFT"]})
     run = waiting(web, run_id)
     assert run["questions"]["terms"] == [{**LARGE, "options": []}]
@@ -43,7 +44,7 @@ def test_cancelling_a_waiting_discover_stops_it_before_the_screen(web):
     web.model = FakeClient(SPEC)
     run_id = start(web, "Find large companies.", discover={"name": "sp500_tech"})
     waiting(web, run_id)
-    assert web.post(f"/api/agent-runs/{run_id}/cancel", json={}).json()["status"] == "stopping"
+    assert web.post(f"/api/agent-runs/{run_id}/cancel", json={}).json()["status"] in ("stopping", "stopped")
     run = wait(web, run_id)
     assert run["status"] == "stopped"
     report = web.get(f"/api/agent-runs/{run_id}/report").json()
@@ -131,8 +132,8 @@ def test_the_page_gets_each_terms_options_and_a_picked_one_sets_the_term(web):
     options = [{"definition": "revenue of at least $10 billion", "recommended": True},
                {"definition": "revenue of at least $50 billion"}]
     web.model = FakeClient(reply(tool_calls=[("submit_screen_spec", {
-        "rank_by": "operating_margin", "terms": [{**LARGE, "options": options}]})]), reply(tool_calls=[(
-            "submit_screen_spec", {"rank_by": "operating_margin", "terms": [
+        "rank_by": "operating_margin", "filters": [IS_LARGE], "terms": [{**LARGE, "options": options}]})]), reply(tool_calls=[(
+            "submit_screen_spec", {"rank_by": "operating_margin", "filters": [IS_LARGE], "terms": [
                 {**LARGE, "definition": "revenue of at least $50 billion", "options": options}]})]))
     run_id = start(web, "Find large companies.", discover={"tickers": ["AAPL"]})
     run = waiting(web, run_id)
@@ -166,3 +167,14 @@ def test_the_pages_count_sets_how_many_to_return(web):
     events = [json.loads(line) for line in (web.traces / f"{run_id}.jsonl").read_text(encoding="utf-8").splitlines()]
     [spec] = [e for e in events if e["kind"] == "screen_spec"]
     assert (spec["top_k"], spec["spec"]["top_k"]) == (7, 7)
+
+
+def test_shutdown_releases_a_waiting_run_and_waits_for_its_trace(web):
+    web.model = FakeClient(SPEC)
+    run_id = start(web, "Find large companies.", discover={"tickers": ["AAPL"]})
+    waiting(web, run_id)
+    runs = web.app.state.agent_runs
+    runs.stop_all()
+    assert runs.waiting == runs.workers == runs.active == {}
+    assert web.get(f"/api/agent-runs/{run_id}/report").json()["status"] == "stopped"
+    assert web.post("/api/agent-runs", json={"question": "Who is Apple?"}).status_code == 503

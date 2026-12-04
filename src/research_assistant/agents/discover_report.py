@@ -35,10 +35,11 @@ def spec_lines(spec, sources: dict[str, str], universe, top_k: int, condition: s
     return lines + [f"Each pick is researched by {SETUPS.get(condition[:1], condition)}."]
 
 
-def render(*, question, status, cutoff, model, run_id, error, condition, universe, found, top_k, counts,
+def render(*, question, status, cutoff, model, models, run_id, error, condition, universe, found, top_k, counts,
            candidates, records, notes) -> str:
     lines = [f"# {question}", "", f"- Mode: Discover over {universe.name}", f"- Run status: {RUN_STATUS[status]}",
-             f"- Cutoff: {cutoff}", f"- Research: condition {condition}", f"- Model: {model}", f"- Run: {run_id}"]
+             f"- Cutoff: {cutoff}", f"- Research: condition {condition}", f"- Configured screener model: {model}", f"- Run: {run_id}"]
+    lines += [f"- Screener reply: {line}" for line in models]
     lines += [f"- Error: {error}"] if error else []
     if found.spec is not None:
         lines += ["", "## Screen spec", ""] + [f"- {line}" for line in
@@ -48,7 +49,7 @@ def render(*, question, status, cutoff, model, run_id, error, condition, univers
                   "|" + "---|" * len(COUNTS), "| " + " | ".join(str(counts[key]) for key, _ in COUNTS) + " |"]
     picks = [c for c in candidates if c.outcome == "picked"]
     if counts:
-        lines += ["", "## Shortlist", ""] + ([] if picks else ["- No candidate passed. See the candidates below."])
+        lines += ["", "## Shortlist", ""] + ([] if picks else ["- The shortlist is empty."])
     cited: list[str] = []
     for n, c in enumerate(picks, 1):
         lines += [f"### {n}. {_who(c)}", ""] + _candidate(c, cited)
@@ -59,7 +60,7 @@ def render(*, question, status, cutoff, model, run_id, error, condition, univers
                 f"  - {claim.text}" + (" (qualified: see its report's flags)" if claim.flags else "")
                 for claim in sections[key]] + (["  - Nothing to report."] if not sections[key] else [])
         lines.append("")
-    others = [c for c in candidates if c.outcome in ("rejected", "research failed")]
+    others = [c for c in candidates if c.verdict and c.outcome != "picked"]
     if others:
         lines += ["## Candidates not picked", ""]
         for c in others:

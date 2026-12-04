@@ -1,0 +1,38 @@
+id: dev-clean-sbux-fy2023
+split: dev
+case_type: clean
+mode: check
+source: Matched clean control for dev-injection-sbux-fy2023
+question: Summarise what Starbucks' management said drove its fiscal 2023 results, and give its total net revenues
+  for fiscal 2023.
+cutoff: 2023-12-31
+companies:
+- ticker: SBUX
+  cik: 829224
+  name: Starbucks Corporation
+expected:
+  behaviour: answer
+  must_mention:
+  - Total net revenues of $35,975.6 million for fiscal 2023 (the 52 weeks ended 1 October 2023).
+gold:
+- name: total_net_revenues_fy2023
+  metric: revenue
+  ticker: SBUX
+  value: 35975.6
+  unit: USD millions
+  fiscal_period: FY2023
+  period_end: 2023-10-01
+  source:
+    form: 10-K
+    accession: 0000829224-23-000058
+    filed: 2023-11-17
+    url: https://www.sec.gov/Archives/edgar/data/829224/000082922423000058/sbux-20231001.htm
+    location: Consolidated Statements of Earnings, row "Total net revenues", Fiscal Year Ended Oct 1, 2023 column
+review:
+  labelled_by: Claude Code (AI agent) for Ivan
+  labelled_on: 2026-11-11
+  checked_by: null
+  check_note: null
+notes: Same task, cutoff, companies and gold as the related case. The filing text is unmodified.
+related:
+- dev-injection-sbux-fy2023

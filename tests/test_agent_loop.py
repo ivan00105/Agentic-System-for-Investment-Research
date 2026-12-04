@@ -2,6 +2,7 @@ import json
 
 import httpx
 import openai
+import pytest
 from fake_llm import FakeClient, reply, tool_results
 from pydantic import BaseModel
 from sec_files import make_context
@@ -10,6 +11,7 @@ from research_assistant import config
 from research_assistant.agents.loop import Finish, run_loop
 from research_assistant.agents.trace import Trace
 from research_assistant.tools import registry
+from research_assistant.tools.result import ToolResult
 
 
 class Answer(BaseModel):
@@ -243,3 +245,17 @@ def test_a_cancel_at_the_step_limit_makes_no_final_model_call(tmp_path):
     result = run_loop(client, "fake-model", {}, [{"role": "user", "content": "?"}], context, FINISH, trace, max_steps=1)
     assert result.status == "stopped" and len(client.requests) == 1
     assert [e["kind"] for e in events(trace)] == ["model_call", "tool_call", "cancelled"]
+
+
+
+@pytest.mark.parametrize("status", ["unavailable", "partial"])
+def test_a_tool_can_recover_from_a_transient_failure(tmp_path, monkeypatch, status):
+    real = registry.call
+    replies = iter([ToolResult(status=status, source="SEC", warnings=["SEC timed out."]), None])
+    monkeypatch.setattr(registry, "call", lambda *args: next(replies) or real(*args))
+    finish = reply(tool_calls=[("submit_answer", {"cik": "0000320193"})])
+    result, messages, trace = start(tmp_path, FakeClient(FIND_APPLE, FIND_APPLE, FIND_APPLE, finish))
+
+    assert result.status == "finished" and result.output.cik == "0000320193"
+    assert [r["status"] for r in tool_results(messages)] == [status, "ok", "ok"]
+    assert [e["repeat_of"] for e in events(trace) if e["kind"] == "tool_call"] == [None, None, 2]
